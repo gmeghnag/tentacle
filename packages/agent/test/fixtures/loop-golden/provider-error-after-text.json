@@ -1,0 +1,68 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "I was saying"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": false
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ],
+    [
+      "error",
+      {
+        "$error": "Error",
+        "message": "connection lost"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "hi"
+    },
+    {
+      "role": "assistant",
+      "content": "I was saying"
+    }
+  ]
+}

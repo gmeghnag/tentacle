@@ -1,0 +1,81 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "hooks.notifyModelRequest",
+      {
+        "sessionId": "S",
+        "iteration": 0,
+        "messages": 1,
+        "toolNames": []
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "tools": [],
+        "signal": "$signal"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "partial"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": false
+      }
+    ],
+    [
+      "hooks.turnEndNotify",
+      {
+        "sessionId": "S",
+        "reason": "cancelled"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "cancelled"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "hi"
+    }
+  ]
+}

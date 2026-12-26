@@ -1,0 +1,239 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          }
+        ],
+        "tools": [
+          {
+            "name": "echo",
+            "description": "Echo text back.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text"],
+              "additionalProperties": false
+            }
+          }
+        ],
+        "maxTokens": 32768
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 100000,
+          "completionTokens": 10
+        },
+        "round": 0,
+        "messages": 1
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_start",
+        "id": "c1",
+        "name": "echo",
+        "arguments": "{\"text\":\"a\"}"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "c1",
+        "phase": "running"
+      }
+    ],
+    [
+      "tool.echo",
+      {
+        "text": "a"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "tool:echo",
+        "ms": 3000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_result",
+        "id": "c1",
+        "name": "echo",
+        "result": {
+          "content": "echo: a"
+        },
+        "durationMs": 1000
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [
+              {
+                "id": "c1",
+                "name": "echo",
+                "arguments": "{\"text\":\"a\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "echo: a",
+            "toolCallId": "c1",
+            "durationMs": 1000
+          },
+          {
+            "role": "user",
+            "content": "You've reached the step limit. Give your final answer/report now, using what you've gathered so far. Do not call any tools."
+          }
+        ],
+        "maxTokens": 12651
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "report"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "final": true,
+        "messages": 4
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 3000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "max_iterations"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "go"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "echo",
+          "arguments": "{\"text\":\"a\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "echo: a",
+      "toolCallId": "c1",
+      "durationMs": 1000
+    },
+    {
+      "role": "assistant",
+      "content": "report",
+      "thought": {
+        "ms": 1000
+      }
+    }
+  ]
+}

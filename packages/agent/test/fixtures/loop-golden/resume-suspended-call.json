@@ -1,0 +1,208 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 3
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_start",
+        "id": "c2",
+        "name": "echo",
+        "arguments": "{\"text\":\"two\"}"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "c2",
+        "phase": "running"
+      }
+    ],
+    [
+      "tool.echo",
+      {
+        "text": "two"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "tool:echo",
+        "ms": 3000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_result",
+        "id": "c2",
+        "name": "echo",
+        "result": {
+          "content": "echo: two"
+        },
+        "durationMs": 1000
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [
+              {
+                "id": "c1",
+                "name": "echo",
+                "arguments": "{\"text\":\"one\"}"
+              },
+              {
+                "id": "c2",
+                "name": "echo",
+                "arguments": "{\"text\":\"two\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "echo: one",
+            "toolCallId": "c1"
+          },
+          {
+            "role": "tool",
+            "content": "echo: two",
+            "toolCallId": "c2",
+            "durationMs": 1000
+          }
+        ],
+        "tools": [
+          {
+            "name": "echo",
+            "description": "Echo text back.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "resumed and done"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "round": 0,
+        "messages": 4
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "go"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "echo",
+          "arguments": "{\"text\":\"one\"}"
+        },
+        {
+          "id": "c2",
+          "name": "echo",
+          "arguments": "{\"text\":\"two\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "echo: one",
+      "toolCallId": "c1"
+    },
+    {
+      "role": "tool",
+      "content": "echo: two",
+      "toolCallId": "c2",
+      "durationMs": 1000
+    },
+    {
+      "role": "assistant",
+      "content": "resumed and done",
+      "thought": {
+        "ms": 2000
+      }
+    }
+  ]
+}

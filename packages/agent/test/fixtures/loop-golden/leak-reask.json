@@ -1,0 +1,155 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          }
+        ],
+        "tools": [
+          {
+            "name": "echo",
+            "description": "Echo text back.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": false
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "dsml_leak",
+        "text": "Your reply was not an answer: it contained a tool call written as DSML text, which cannot be executed. Use the tool-calling mechanism, or answer in prose."
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "user",
+            "content": "Your reply was not an answer: it contained a tool call written as DSML text, which cannot be executed. Use the tool-calling mechanism, or answer in prose."
+          }
+        ],
+        "tools": [
+          {
+            "name": "echo",
+            "description": "Echo text back.",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "real answer"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "round": 1,
+        "messages": 2
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "go"
+    },
+    {
+      "role": "user",
+      "content": "Your reply was not an answer: it contained a tool call written as DSML text, which cannot be executed. Use the tool-calling mechanism, or answer in prose."
+    },
+    {
+      "role": "assistant",
+      "content": "real answer",
+      "thought": {
+        "ms": 2000
+      }
+    }
+  ]
+}

@@ -8,8 +8,8 @@
  *
  * RED in S1 by design (`runAgent` is a stub that rejects, `src/run.ts`); green
  * in S2a; re-pointed at the public façade in S3. It fails on the assertions,
- * not on an import. In S1 the cases are `test.failing`, so the gate stays green
- * while they are red AND turns red the moment one passes: S2a makes them `test`.
+ * not on an import. In S1 the cases were `test.failing` (red kept the gate
+ * green); S2a made them `test`, over the internal `runAgent` (`src/run.ts`).
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -21,9 +21,6 @@ import {
   type RunAgentResult,
   runAgent,
 } from "../src/index.ts";
-
-// `test.failing` exists in Bun's runtime; this bun-types version does not declare it.
-const failing = (test as unknown as { failing: typeof test }).failing;
 
 const IMAGE = new TextEncoder().encode("PNG-bytes-of-a-receipt");
 const IMAGE_B64 = btoa(String.fromCharCode(...IMAGE));
@@ -165,35 +162,32 @@ const APIS: [string, readonly string[], (f: typeof fetch) => ModelProvider][] = 
 
 for (const [api, rounds, make] of APIS) {
   describe(`journey — ${api}`, () => {
-    failing(
-      "image in, tool called with parsed args, result sent back, answer streamed, end_turn",
-      async () => {
-        const srv = server(rounds);
-        const calls: unknown[] = [];
-        const out = await drive(make(srv.fetch), [orderTool(calls)]);
-        // (a) the image bytes, base64, in the first request
-        expect(srv.bodies[0] ?? "").toContain(IMAGE_B64);
-        // (b) the tool got the parsed args; its result is in the second request
-        expect(calls).toEqual([{ id: "42" }]);
-        expect(srv.bodies[1] ?? "").toContain(TOOL_RESULT);
-        // (c) the event sequence
-        expect(out.events.map((e) => e.type)).toEqual([
-          "tool_start",
-          "tool_result",
-          "text",
-          "text",
-          "turn_end",
-        ]);
-        expect(
-          out.events.filter((e) => e.type === "text").map((e) => ("delta" in e ? e.delta : "")),
-        ).toEqual(["Your order ", "has shipped."]);
-        // (d) the stop
-        expect(out.error).toBeUndefined();
-        expect(out.result?.stop).toBe("end_turn");
-      },
-    );
+    test("image in, tool called with parsed args, result sent back, answer streamed, end_turn", async () => {
+      const srv = server(rounds);
+      const calls: unknown[] = [];
+      const out = await drive(make(srv.fetch), [orderTool(calls)]);
+      // (a) the image bytes, base64, in the first request
+      expect(srv.bodies[0] ?? "").toContain(IMAGE_B64);
+      // (b) the tool got the parsed args; its result is in the second request
+      expect(calls).toEqual([{ id: "42" }]);
+      expect(srv.bodies[1] ?? "").toContain(TOOL_RESULT);
+      // (c) the event sequence
+      expect(out.events.map((e) => e.type)).toEqual([
+        "tool_start",
+        "tool_result",
+        "text",
+        "text",
+        "turn_end",
+      ]);
+      expect(
+        out.events.filter((e) => e.type === "text").map((e) => ("delta" in e ? e.delta : "")),
+      ).toEqual(["Your order ", "has shipped."]);
+      // (d) the stop
+      expect(out.error).toBeUndefined();
+      expect(out.result?.stop).toBe("end_turn");
+    });
 
-    failing("cancel mid-stream → cancelled, no half-written assistant message", async () => {
+    test("cancel mid-stream → cancelled, no half-written assistant message", async () => {
       const controller = new AbortController();
       const bodies: string[] = [];
       const slow = (async (_url: unknown, init?: RequestInit) => {

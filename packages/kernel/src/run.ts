@@ -1,13 +1,16 @@
 /**
  * `runAgent` — the kernel's round loop as one call (docs/feat/tentacle-devkit.md).
  *
- * S1 ships the CONTRACT only: the types the journey test drives
- * (`test/journey.test.ts`) and a stub that rejects. The loop itself moves here
- * from `@tentacle/agent` in S2a (with `inline-images.ts`, which turns image
- * bytes into refs + an in-memory source); S3 wraps it in the public façade.
+ * S2a: a minimal INTERNAL `runAgent` over the kernel's round loop
+ * (`loop.ts`, the same loop tentacle runs), the temporary sequential executor
+ * (`executor-min.ts`, replaced in S2b) and `inline-images.ts` (image bytes →
+ * refs + an in-memory source). S3 wraps it in the public façade.
  */
-import type { KernelMessage, ModelProvider, ToolCall } from "./model.ts";
-import type { KernelTool } from "./tool.ts";
+import { type MinToolEvent, minimalExecutor } from "./executor-min.ts";
+import { InlineImages } from "./inline-images.ts";
+import { type LoopStopReason, runLoop } from "./loop.ts";
+import type { ImageRef, KernelMessage, ModelProvider, ToolCall } from "./model.ts";
+import { type KernelTool, toolDefinition } from "./tool.ts";
 
 export type RunContentPart =
   | { readonly type: "text"; readonly text: string }
@@ -59,15 +62,104 @@ export interface AgentRun extends AsyncIterable<RunAgentEvent> {
   readonly result: Promise<RunAgentResult>;
 }
 
-/** Not implemented until S2a: iterating it and its `result` both reject. */
-export function runAgent(_options: RunAgentOptions): AgentRun {
-  const error = (): Error => new Error("runAgent: not implemented (S2a)");
-  const result = Promise.reject(error());
-  result.catch(() => undefined);
+/**
+ * Run one agent turn: model rounds until the model stops calling tools, the
+ * round cap, or the caller's abort. Iterate it for the events; `result`
+ * settles when the iteration ends (rejects with the turn's error, as the
+ * iteration does). Errors are thrown, never turned into a stop reason.
+ */
+export function runAgent(options: RunAgentOptions): AgentRun {
+  const settled = Promise.withResolvers<RunAgentResult>();
+  settled.promise.catch(() => undefined);
+  const events = async function* (): AsyncGenerator<RunAgentEvent, void> {
+    try {
+      const images = new InlineImages();
+      const messages: KernelMessage[] = [];
+      if (options.system !== undefined) {
+        messages.push({ role: "system", content: options.system });
+      }
+      for (const message of options.messages) {
+        messages.push(await toKernelMessage(message, images));
+      }
+      let stop: RunStopReason = "end_turn";
+      const tools = options.tools ?? [];
+      for await (const event of runLoop<KernelMessage, MinToolEvent>({
+        model: options.model,
+        messages,
+        ...(options.signal ? { signal: options.signal } : {}),
+        ...(options.maxRounds !== undefined ? { maxRounds: options.maxRounds } : {}),
+        tools: tools.map(toolDefinition),
+        attachments: images,
+        hooks: { runTools: minimalExecutor(tools, messages, options.signal) },
+      })) {
+        switch (event.type) {
+          case "text":
+          case "reasoning":
+            yield { type: event.type, delta: event.delta };
+            break;
+          case "tool_start":
+          case "tool_result":
+            yield event;
+            break;
+          case "turn_end":
+            stop = stopOf(event.reason);
+            yield { type: "turn_end", stop };
+            break;
+          // usage, commits, notices: not part of the devkit's event stream (yet).
+        }
+      }
+      settled.resolve({ messages, stop });
+    } catch (error) {
+      settled.reject(error);
+      throw error;
+    }
+  };
+  const run = events();
+  return { result: settled.promise, [Symbol.asyncIterator]: () => run };
+}
+
+function stopOf(reason: LoopStopReason): RunStopReason {
+  switch (reason) {
+    case "end_turn":
+    case "cancelled":
+      return reason;
+    case "max_iterations":
+      return "max_rounds";
+    case "max_token_budget":
+      // Unreachable: runAgent sets no token budget.
+      return "max_rounds";
+  }
+}
+
+async function toKernelMessage(message: RunMessage, images: InlineImages): Promise<KernelMessage> {
+  if (message.role === "assistant") {
+    return message.toolCalls !== undefined && message.toolCalls.length > 0
+      ? { role: "assistant", content: message.content, toolCalls: message.toolCalls }
+      : { role: "assistant", content: message.content };
+  }
+  if (message.role === "tool") {
+    return {
+      role: "tool",
+      toolCallId: message.toolCallId,
+      content: message.content,
+      ...(message.isError === true ? { isError: true as const } : {}),
+    };
+  }
+  if (typeof message.content === "string") {
+    return { role: message.role, content: message.content };
+  }
+  const texts: string[] = [];
+  const refs: ImageRef[] = [];
+  for (const part of message.content) {
+    if (part.type === "text") {
+      texts.push(part.text);
+    } else {
+      refs.push(await images.add(part.data, part.mimeType));
+    }
+  }
   return {
-    result,
-    [Symbol.asyncIterator]: () => ({
-      next: () => Promise.reject(error()),
-    }),
+    role: message.role,
+    content: texts.join("\n"),
+    ...(refs.length > 0 ? { attachments: refs } : {}),
   };
 }

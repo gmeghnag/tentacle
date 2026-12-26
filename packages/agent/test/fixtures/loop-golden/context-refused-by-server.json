@@ -1,0 +1,50 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "big"
+          }
+        ],
+        "tools": [],
+        "maxTokens": 32768
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": false
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ],
+    [
+      "error",
+      {
+        "$error": "ContextFullError",
+        "message": "the server refused the prompt as larger than its context window (~6 of 115k tokens): model request failed (400): {\"error\":{\"code\":400,\"message\":\"the request exceeds the available context size\",\"type\":\"exceed_context_size_error\"}} — not asking the model to continue. Make room with /compact or /clear, or use a model with a larger window — automatic compaction is off (context.autoCompact)."
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "big"
+    }
+  ]
+}

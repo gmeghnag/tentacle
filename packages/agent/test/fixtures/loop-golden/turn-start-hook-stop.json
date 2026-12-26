@@ -1,0 +1,59 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "hooks.turnStart",
+      {
+        "sessionId": "S",
+        "prompt": "go"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "context_note",
+        "text": "[hook turn_start] turn stopped: blocked",
+        "reason": "hook"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "steer",
+        "text": "queued while the hook ran"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "go"
+    },
+    {
+      "role": "user",
+      "content": "[hook turn_start] turn stopped: blocked"
+    },
+    {
+      "role": "user",
+      "content": "queued while the hook ran"
+    }
+  ]
+}

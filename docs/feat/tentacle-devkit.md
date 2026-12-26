@@ -388,7 +388,7 @@ Evidence (`agent.ts`):
 
 | Boundary | Where today | What tentacle does there |
 |---|---|---|
-| turn prelude | `:1935-2174` | resume shape check `:1935-1940`, budgets `:1944-1952`, `agentJobs.userMessage` `:1959`, `ToolContext` `:1979-1987`, hook runner `:2009-2013`, resumed round `:2025`, user skill `:2037`, exit flush `:2044`, `session_start` hooks `:2087-2143`, image save `:2171-2173` |
+| turn prelude | `:1935-2174` | resume shape check `:1935-1940`, budgets `:1944-1952`, `agentJobs.userMessage` `:1959`, `ToolContext` `:1979-1987`, hook runner `:2009-2013`, resumed round `:2025`, user skill `:2037`, exit flush `:2044`, `turn_start` hooks `:2087-2143`, image save `:2171-2173` |
 | round top | `:2175-2230` | cancel check `:2177`, server window `:2184`, steering drain `:2192`, mid-turn notes `:2200`, capability snapshot + tool projection `:2212-2213`, offer notices `:2217`, prune + context line `:2226-2227` |
 | request build | `:2231-2302` | projected history `:2231`, request `:2238-2240`, budget plan `:2250`, pre-flight recovery `:2256-2298`, `maxTokens` clamp `:2300` |
 | per stream event | `:2324-2351` | observers only (`ThinkingClock`, `ModelRoundTrace` `:2325-2326`), usage anchor/spend `:2343-2344`; kernel-generic: text/reasoning/tool_call/usage |
@@ -467,7 +467,7 @@ sees it); **X** = the S2b executor hooks.
 | 8 | `maxTokens` `:780` | `:1948`, `overBudget` `:1952` | **K** `tokenBudget` + a caller-owned `spend` counter (tentacle passes its per-conversation `spend` WeakMap entry, `:1103`) |
 | 9 | `temperature` `:781` | `:2238`, `:2753` | **K** request field |
 | 10 | `requestPermission` `:783` | `PermissionGate` ctor `:1159` | **X** `authorize` (tentacle: the gate over the ONE broker) — devkit `approve` |
-| 11 | `hooks` `:785` | gate, pipeline, `turnEnd` `:2582`, `session_start` `:2087` | **W** prelude (`session_start`); **K** `onWouldEnd` async hook (awaited BEFORE the sync drain, as `:2577-2581`); **X** (`tool_call` in authorize, `tool_result` in transform) |
+| 11 | `hooks` `:785` | gate, pipeline, `turnEnd` `:2582`, `turnStart` `:2087` | **W** prelude (`turn_start`); **K** `onWouldEnd` async hook (awaited BEFORE the sync drain, as `:2577-2581`); **X** (`tool_call` in authorize, `tool_result` in transform) |
 | 12 | `onTurnFinished` `:792` | `finally` `:1916-1920` | **W** (`runMessages` wrapper, unchanged) |
 | 13 | `attachments` `:799` | requests `:2240`, `:2757`, context count | **K** request `attachments` (`AttachmentSource` moves to the kernel) |
 | 14 | `attachmentFiles` `:807` | `:2171` | **W** prelude (`saveImages`) |
@@ -672,7 +672,7 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   sequence, (ii) the final `messages` array, (iii) every `ChatRequest` handed to
   `model.stream` (minus `signal`), (iv) an ordered **side-effect call log**
   interleaved with the events: `hooks.notifyModelRequest`,
-  `hooks.turnEndNotify`, `hooks.turnEnd`, `session_start`, `trace` spans,
+  `hooks.turnEndNotify`, `hooks.turnEnd`, `hooks.turnStart`, `trace` spans,
   `onTurnFinished`, `agentJobs.userMessage`, `requestPermission` (a recording
   `HookRunner`/`TraceSink`/broker). Determinism: every fixture injects `now`
   (a counter clock) so `thinking.fact()` and tool `durationMs` are stable, and
@@ -684,7 +684,7 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   fail; `context_reset`; steering mid-turn + late; `turn_end` hook continue;
   resume from a suspended call; provider error after streamed text; voice
   `reasoning: "off"` first round; the pre-flight `contextReset` gate
-  (`:2256`); a `session_start` hook note; a `privacy_notice` (`offerNotice`);
+  (`:2256`); a `turn_start` hook note (the plan said `session_start`: `agent.ts` has none — Review S2a finding 5); a `privacy_notice` (`offerNotice`);
   `serverWindow` smaller than the configured window. Green on the old code by
   construction.
 - Then: `packages/kernel/src/loop.ts`, `packages/kernel/src/executor-min.ts`
@@ -833,6 +833,27 @@ optional adapter; the executor unified in S2b before anything is published.
   tentacle wrapper over `Agent`, not kernel code.
 - `ChatMessage`'s 10 tentacle fields and `Tool`'s tentacle fields (C8/C9) stay
   tentacle-side; nothing of them reaches the public surface.
+- **S3 debt (Review S2a finding 3): the loop hook shape is fitted to a microtask
+  count.** `sizeRequest`, `wouldEndContinue`, `onRetry` and `resetsBudget` exist only
+  so each awaited hook is awaited once on the caller's own promise — which keeps
+  `daemon/test/integration.test.ts:888` (in-memory channel) at its microtask count
+  before `model.stream` (it tolerates one extra microtask, fails at two — second
+  review finding 3). Await parity is partial anyway: last drain → `turn_end` seen
+  went 3 → 4 microtasks (the extra `yield*` layer); no macrotask fits. The real
+  guarantee (no MACROTASK in the steering window) does not need them. S3 must not
+  freeze them as public hook surface without that reason written next to them (or
+  must reshape them, re-pinning that test's intent). The golden that pinned
+  microtasks hardest, the UNGATED `agent-task-lane` (`97557603f`, flipped by one
+  extra `await Promise.resolve()` at round top), is replaced by the gated one
+  (`8604b7492`, completion order) in S2a round 3.
+- **S3 debt (Review S2a finding 4): `runAgent`'s `result` never settles** when the
+  consumer `break`s early or never iterates (`kernel/src/run.ts`, no `finally`
+  settle). Internal until S3; the façade decides (settle on `return()`, or drive the
+  run from `result` too).
+- **S3 debt (second review S2a finding 5): `runLoop` with no `runTools` hook**
+  leaves the round's tool calls unanswered and loops (unlimited by default) —
+  `kernel/src/loop.ts`, end of the round. Unreachable today (`runAgent` and tentacle
+  always pass one); S3 should require it or fail loudly.
 
 ### Plan revision 1
 
@@ -1211,3 +1232,304 @@ runtime (bundled + statically checked only).
 **Carried debt (nit, not blocking; private until S3):** `kernel/src/providers/images.ts:660` still says «call image_view again» — a tentacle tool name, unchanged from `main`. It is not desktop/browser, but a devkit user has no `image_view`. Give it the same injectable-note treatment before S3's public façade.
 
 **Executor:** fixed both findings exactly, red-first claims reproduce, and it declared the `image_view` leftover itself.
+
+## Execution — S2a
+
+*— claude-opus-5-5, 2026-12-26*
+
+**Baseline at start:** agent tests 111 files / 1369 `test(` (pre-existing files
+unchanged at the end: still 1369). Acceptance 1, measured against the merge-base
+`209ceb2c8` (`main` has since moved on: `git diff main` also shows main's own
+`core/test/sensors/outbox.test.ts` change, not this branch's):
+`git diff --diff-filter=MDR 209ceb2c8 -- packages/{agent,providers,core,daemon,cli}/test`
+is EMPTY; added: `agent/test/loop-golden.test.ts` + 36 `agent/test/fixtures/loop-golden/*.json`.
+
+**Step 1 — goldens on the UNCHANGED loop** (own commits `97557603f`, `8604b7492`).
+`agent/test/loop-golden.test.ts`: per scenario ONE ordered timeline — every
+`AgentEvent`, every request handed to `model.stream` (`signal` → marker), and the
+side effects interleaved: `hooks.notifyModelRequest` / `turnEnd` / `turnEndNotify` /
+`turnStart` / `forgetModelRequestBaseline` (a `RecordingHooks extends HookRunner`),
+`trace` spans, `onTurnFinished`, `agentJobs.userMessage` (`RecordingJobs extends
+AgentJobs`), permission asks, tool runs — plus the final history. Counter clock
+(`now`), fixed server windows; `undefined`/functions kept as markers, so key presence
+counts; compared as canonical JSON (`JSON.stringify(JSON.parse(file))`). 36 scenarios:
+plain answer, one tool round, parallel tools (read-only), `agent_task` lane group,
+permission deny/allow, cancel before round / mid-stream / after stream / during a
+tool, leak re-ask, double leak, truncation re-ask (+ spent re-ask), empty-length
+re-ask, empty nudge ×2 → `empty_turn`, stream cut, cut tool call, `max_iterations`
+final (steer before and during the report), final round failing, `max_token_budget`
+(tool round, and prose), the context ladder (5 turns: the room-left instructions =
+the pre-flight `contextReset` gate, then compaction + retry), ladder fail
+(`autoCompact` off), `length` at a full window, server-refused context,
+`context_reset`, steering mid + late, child note mid-turn, `turn_end` hook continue,
+`turn_start` note, `turn_start` stop (+ a steer drained), resume from a suspended
+call, provider error after text, voice `reasoning: "off"`, `privacy_notice`,
+server window < configured. Green 3/3 on the old loop; plus one perturbation test
+(swap `history_commit` / `tool_start` in a recorded trace → no match).
+
+**Then the refactor** (as built)
+- `kernel/src/loop.ts` — `runLoop<M, E, R, X, T>` (`:244`): the loop of
+  `agent.ts:2175-2851` moved verbatim in order, tentacle concerns as hooks
+  (`LoopHooks` `:130`). Kernel-owned: cancellation at every boundary, leak /
+  `length` re-asks, empty nudge, cut-tool-call / no-stop-reason errors, the no-tools
+  final round, the token budget (own counter when no `spent`). Constants moved with
+  it (`DEFAULT_MAX_ROUNDS` `:37`, `MAX_*`, `CONTINUE_NUDGE`, `TRUNCATION_REASK_NOTE`,
+  the two final nudges); `agent.ts` imports `TRUNCATION_REASK_NOTE` (its compaction
+  path uses it) instead of a second copy. Steering window: late `drain()` `:543`,
+  final drain `:694`, both hooks synchronous by type.
+- `kernel/src/stream-cut.ts` — `ModelStreamCutError` + `CutToolCallInfo` moved from
+  `core/src/truncation.ts`, which re-exports them (`:84`, one definition).
+- `agent/src/agent.ts` — `runTurn` keeps its prelude, then
+  `yield* runLoop<ChatMessage, AgentEvent, ChatRequest, LadderOutcome, RoundOutcome>`
+  (`:2186`) with hooks over the existing private methods (`serverWindow`,
+  `flushMidTurn`, `projectedTools`, `maybePrune`, `noteContextUsage`,
+  `requestHistory`, `planRequest`, `recoverContext`, `notifyModelRequest`,
+  `notifyTurnEnd`, `anchorContext`, `addSpend`, `runToolCalls`); per-round state
+  (`server`, `caps`, `tools`, `history`, `budget`, `thinking`) in the closure.
+  `runToolCalls` stays tentacle's (S2b). Public API unchanged; `AgentEvent`
+  unchanged (kernel events are a subset, `tsc` checks the `yield*`). No wire change.
+- `kernel/src/executor-min.ts` (temporary sequential executor, deleted in S2b),
+  `kernel/src/inline-images.ts` (bytes → sha-256 `ImageRef` + in-memory source),
+  `kernel/src/run.ts` (`runAgent` `:71` over `runLoop`; events text / reasoning /
+  tool_* / turn_end; errors thrown, never a stop reason). `agent/package.json` dep.
+- Single broker untouched: no change in `permission-gate.ts`, `cli/`, or the gate
+  construction (`git diff 209ceb2c8 --stat -- packages/agent/src packages/cli` =
+  `agent.ts` only, the round loop region and imports).
+
+**Tests:** goldens 37/37 byte-identical; `kernel/test/loop.test.ts` (14: plain loop
+with no hooks, tool round, each stop reason incl. mid-stream cancel, empty nudge,
+leak, stream cut; the steering window — a `setTimeout(0)` queued inside the last
+`drain` / `betweenRounds` fires after `turn_end` is seen, end_turn and final-report
+paths; `DEFAULT_MAX_ROUNDS === DEFAULT_MAX_ITERATIONS`; core's `ModelStreamCutError`
+`toBe` the kernel's). Journey: the 4 `test.failing` cases are now `test` and GREEN
+(both APIs: image base64 in request 1, parsed args, result in request 2, event
+sequence, `end_turn`; cancel → `cancelled`, no assistant message).
+
+**Non-vacuity by mutation** (each reverted, `loop.ts`/`agent.ts` diffed back):
+M1 `history_commit` moved after the tool round → 12+ goldens red + kernel tool-round
+test red; M2 `await setTimeout(0)` after the late `drain()` → `integration.test.ts`
+"no macrotask fits … (end_turn)" + "a slow turn_end hook …" + kernel window test red;
+M3 the same after `betweenRounds()` → those two daemon tests + 2 kernel window tests
+red; M2′ a macrotask before the final-report drain → daemon "(max_iterations)" +
+kernel final-window test red; M2b `await Promise.resolve()` (a microtask) → all green,
+as plan review F1 predicted; type guard: tentacle's `betweenRounds` made `async` →
+`tsc` TS2322.
+
+**Drift from Implementation (and why)**
+1. **Await parity.** The first cut wrapped `serverWindow()` / `planRequest()` /
+   `turnEnd()` in `async` hooks: goldens stayed identical, but
+   `daemon/test/integration.test.ts:888` ("prompt acks before the model runs",
+   `model.calls` length 1 at the ack) went red — it observes how many microtasks
+   precede `model.stream`. So every awaited hook is awaited ONCE on the promise the
+   caller returns (`roundContext` → `this.serverWindow()`, `planRequest` →
+   `this.planRequest(…)`, `onWouldEnd` → `hooks.turnEnd(…)`) and its sync follow-up is
+   a separate hook (`sizeRequest`, `wouldEndContinue`, `onRetry`, `resetsBudget`);
+   `runTools` / `onContextFull` return tentacle's own generators (no wrapper layer).
+   Hence the extra hooks and the `X`/`T` type params beyond the plan's list.
+   `roundContext` also runs before the final round's plan (the old
+   `await this.serverWindow()` there).
+2. ~~**Golden `agent-task-lane` re-recorded on the OLD loop** (`8604b7492`).~~
+   **Corrected in round 2: false on the final code** — the flip was seen on the
+   intermediate async-wrapper cut, and the claim was not re-checked after the await
+   parity fix; the original fixture passes 3/3 on HEAD and is restored. Original
+   text: with two ungated children the trace recorded a microtask race (child two's
+   `subagent_end` vs the parent's `tool_result` of child one); one more generator
+   layer (`runLoop`) flips it. Not a semantic change (results still yielded in call
+   order, `runGroup` untouched), but a golden must pin semantics: child two now
+   answers only after the parent yielded child one's result. Re-recorded with
+   `agent.ts` restored to HEAD, green 3/3, then the refactor reapplied — all 37 green.
+3. The plan's `requestExtras` is folded into `projectHistory().build()` (it returns
+   `reasoning` with the messages: one `markVoice` call, as before); `onRequest` and
+   `observeRound` are separate (the `ThinkingClock` ctor reads no clock, so order is
+   kept); `beforeFinalRound` added for the final round's `markVoice` (outside the try,
+   as before).
+4. `runAgent` forwards only text / reasoning / tool_* / turn_end; `max_token_budget`
+   maps to `max_rounds` but is unreachable (no budget option). `result` settles when
+   the iteration ends. S3 decides the public shape.
+
+**Gate:** `bun run check` exit 0 — typecheck + lint clean (0/0, 4085 files) +
+**30686 pass, 29 skip (opt-in), 0 fail** (30715 tests, 2160 files).
+
+**Unverified:** the harness bench vs `main` (orchestrator, plan §Behaviour 3 — gates
+this slice's merge). Microtask-level timing beyond what the tests observe: every
+await is at parity, but each event yielded by the loop now passes one more generator
+layer (`runLoop`), so cross-task microtask interleavings can in principle differ
+(none observed on the final code: drift 2 corrected in round 2); macrotask order is
+unchanged.
+
+## Review — S2a
+
+*— claude-opus-5-5 (fresh context; SAME model as planner and executor — shared blind spots survive; a different-family pass on the loop is still advisable), 2026-12-26*
+
+**VERDICT: APPROVE** (findings 1–2 are doc/test fixes to land before merge; 3–5 are S2b/S3 debt; the harness bench stays the orchestrator's merge gate).
+
+**Gate.** typecheck + lint clean (4085 files). `bun run test`: run 1 **30685 pass / 29 skip / 1 fail** (`cli/test/decision-guard-worker-journey.test.tsx` J1, last guard verdict missing from the log; 5/5 alone and 36/36 in 12-way parallel load — not reproduced); run 2 19 fails in providers/daemon files (load, avg 15 from other sessions); run 3 **30686 pass / 29 skip / 0 fail**. Same flake class as `docs/fix/guard-unavailable-notice.md:264`.
+
+**Findings**
+1. **Execution drift 2 is false on HEAD.** The ORIGINAL `agent-task-lane` golden + test (`97557603f`) pass **3/3 on HEAD**: the final loop does not flip child two's `subagent_end` vs the parent's `t1` `tool_result` (the flip came from the earlier async-wrapper cut). So no user-visible ordering change hides behind the re-record (good), and the re-record was legitimate (verified: all 37 goldens green with `agent.ts` swapped back to `209ceb2c8`), but it was unnecessary and weakened the pin. Fix: correct the Execution text; optionally restore the original fixture.
+2. **Golden gaps (caught elsewhere).** Surviving mutants vs goldens + kernel tests: leak re-ask without `budgetFrom++` (`loop.ts` leak branch) and the final report dropping its `reasoning`. Both caught by existing agent tests (`a DSML-leaked tool call …` ×2, `reasoning echo … forced final report`), so behaviour is pinned; the goldens are not complete for cap-adjacent paths. Note only.
+3. **Hook shape fitted to a microtask count.** `sizeRequest`/`wouldEndContinue`/`onRetry`/`resetsBudget` exist only so `daemon/test/integration.test.ts:888` (in-memory, `queueMicrotask` channel) keeps its microtask count before `model.stream`. Parity is real for the awaited hooks; the real guarantee (macrotask) does not need it. S3 must not freeze these as the public hook surface without that reason written next to them.
+4. **`runAgent` `result` never settles** if the consumer `break`s early or never iterates (`run.ts:71-112`, no `finally` settle). Internal until S3; S3 decides.
+5. Plan wording: «`session_start` hook note» is `turn_start` (`agent.ts` has no `session_start`); golden `turn-start-hook-note` covers it.
+
+**Mutations (each reverted, `loop.ts` byte-identical via `cmp`).** No `history_commit` → 15 red; no post-stream abort check → `cancel-after-stream` red; no `onStop` → 4 red; no final drain → golden `max-iterations-final` + 2 agent/daemon tests red; `setTimeout(0)` after late `drain()` → daemon "no macrotask fits … (end_turn)", "a slow turn_end hook …" + kernel window red; same after `betweenRounds()` → those + kernel `betweenRounds` window red; `await Promise.resolve()` there → green (as designed).
+
+**Attacks tried / what holds.** Steering window: no await between late drain and `turn_end` (`loop.ts` would-end path, final drain); microtask gaps safe because enqueue arrives on a macrotask even over the production `createChannelPair` (`in-process-runtime.ts:53`). Single broker: `git diff 209ceb2c8 -- packages/{cli,daemon,client,transport,protocol,tui}` empty; `agent.ts` permission/`beforeRun` wiring only re-indented. Commit order: `history_commit` after the assistant push, before `runTools`, as before. Cancel/error: every old `signal.aborted` site present; stream errors, cut, ladder `fail` rethrown unchanged; final-round failures swallowed as before. Old/new line-by-line (round top, final round, budgets, voice, `notesFlushedMidTurn`): equivalent. ONE loop: `agent.ts` runs `runLoop`; executor-min imported only by `run.ts` and its test. Acceptance 1: `git diff --diff-filter=MDR 209ceb2c8 -- packages/{agent,providers,core,daemon,cli}/test` empty; `kernel/test/journey.test.ts` only `test.failing` → `test`, assertions unchanged. Goldens deterministic (3 runs + 3 full gates).
+
+**Executor behaviour.** Careful, mutations honestly recorded; one claim (drift 2) asserted from an intermediate state without re-checking on the final code.
+
+## Execution — S2a round 2
+
+*— claude-opus-5-5, 2026-12-26 — answers «## Review — S2a»*
+
+- **Finding 1 (fixed).** Restored the ORIGINAL `agent-task-lane` scenario and
+  fixture from `97557603f` (`git checkout 97557603f -- packages/agent/test/loop-golden.test.ts
+  packages/agent/test/fixtures/loop-golden/agent-task-lane.json`; `git diff 97557603f --
+  packages/agent/test` now empty): 37/37 green 3/3 on HEAD. Execution drift 2 is
+  corrected in place: it was asserted from the intermediate async-wrapper cut and not
+  re-checked after the await-parity fix; on the final loop the ungated children keep
+  the recorded order. `8604b7492` stays in history, its change undone here.
+- **Finding 2 (noted).** Two golden gaps on cap-adjacent paths survive the goldens and
+  the kernel tests but are pinned by existing agent tests: the leak re-ask's
+  `budgetFrom++` (`dsml-leak.test.ts`, the two «a DSML-leaked tool call …» cases) and
+  the forced final report's `reasoning` (`reasoning-echo.test.ts`, «… forced final
+  report»). Behaviour is pinned; the goldens are not complete there.
+- **Findings 3 and 4** recorded as S3 debt in «### Notes / debt» (the hook shape fitted
+  to `integration.test.ts:888`'s microtask count; `runAgent`'s `result` never settling
+  on an early `break` / no iteration).
+- **Finding 5 (fixed).** Plan wording: `session_start` → `turn_start` in the boundary
+  table, the `AgentConfig` row 11, and S2a step 1 (side-effect log + scenario list).
+  The review records quoting it are left as written.
+- **Gate:** `bun run check` exit 0 — typecheck + lint clean (4085 files) + **30686 pass,
+  29 skip (opt-in), 0 fail** (30715 tests, 2160 files). An earlier full run had 15
+  fails, all `ECONNREFUSED` to a localhost mock server in
+  `providers/test/anthropic-provider.test.ts` / `openai-images.test.ts` (load avg ~11
+  from other sessions; files untouched by this branch): 36/36 ×3 alone, and 0 fail in
+  the next full run — recorded, not hidden.
+
+## Review — S2a (second reviewer, Opus 5.6)
+
+*— claude-opus-5-6 (fresh context; a different model from planner, executor and first reviewer — claude-opus-5-5 — but the SAME family), 2026-12-26. Own view formed from the old/new code before reading the earlier S2a reviews.*
+
+**VERDICT: APPROVE** — no blocking finding. The harness bench vs `main` (§Behaviour 3) is still not recorded and stays the merge gate.
+
+**Gate.** `bun run check` exit 0: typecheck + lint clean (4085 files), **30686 pass / 29 skip / 0 fail** (30715 tests, 2160 files).
+
+**Differential fuzz, old loop vs new** (the evidence the goldens cannot give). `209ceb2c8`'s `agent.ts` and HEAD's, side by side in a scratch clone, same seeded script, full ordered log compared: events, requests, hooks, trace, drains, status-line reads, asks, history after each turn. Randomised: aborts at 10 points (window probe, exact count, mid-stream, after `done`, tool, ask, both turn hooks, summary), steers and child notes at any of them, budget / server window / unknown cap, refused / `length` / leak / cut / network errors, compaction, `context_reset`, round and token caps, voice marks, tool switches, broken history, early consumer `break`. 20 000 seeds × 3 turns without early `break`: **0 differences**. With it: 168, the 3 printed all finding 1.
+
+**Findings (none blocking)**
+1. **Privacy notice marked shown before it is shown** (`agent.ts`, `toolsForRound`). The old loop added each text to `shownPrivacyNotices` right before its own `yield`; now all are marked, then yielded. A consumer that stops at the first of two DISTINCT notices never gets the second. Not reachable today: both sensor tools share one text and `HostedSession.drive` stops only at `turn_end`. It is the only behaviour difference found, and it is a health-data disclosure: make `events` lazy (`Iterable`, mark at yield) in S2b.
+2. **Restoring the original `agent-task-lane` golden (round 2) made it a microtask pin.** ONE extra `await Promise.resolve()` at round top turns it red with no semantic change. `8604b7492` was the better pin (completion order), legitimately recorded; the first review's "weakened" is not my reading. S2b moves the executor and will probably flip it: restore the gated scenario, recorded on the pre-S2b code, BEFORE the move — never re-record after.
+3. **Await parity is fitted to tests, not a product property.** `integration.test.ts:888` tolerates one extra microtask and fails at two; the golden of finding 2 is the stricter one. Parity is also only partial: `model.stream` is reached after 2 microtasks in both loops, but last drain → `turn_end` seen went 3 → 4 (the extra `yield*` layer). Harmless: no macrotask fits, and `finishTurn` hands back undrained queue rows. The S3 debt note is right in substance; its "exist only so … `:888`" should name the golden too.
+4. **Pinned nowhere in agent + kernel + daemon `integration` tests** (mutants that survive there; the 3 slow `harness-{finish,worktree,worktree-life}` files were not run on mutants): abort after `roundContext`, on a full preflight, in the final round's catch; `budgetFrom++` on the `refused` and `length` retries; the `emptyRounds` reset; `beforeFinalRound` (voice steer before the report); steers before notes at round top; a second leak's text dropped; the final plan counting the nudge, and its refusal when full; `unseen = 0` on a ladder retry; the final report not anchoring the context. The code is right on all of them (the fuzz catches each), but S2b could break them silently: add goldens on the current code first.
+5. **`runLoop` with no `runTools` hook** leaves tool calls unanswered and loops, unlimited by default (`loop.ts`, end of the round). Unreachable now (`runAgent` and tentacle always pass one); S3 should require it or fail loudly. `runAgent.result` never settling on `break` is already noted.
+
+**Mutations** (36, in scratch clones; the tree was never edited). Agent + kernel + daemon `integration` tests: 21 killed, 15 survived. Fuzz on the 15: 13 killed. The other 2: late notes flushed before the late drain (equivalent: both calls are synchronous and the push order is unchanged); final projection with the round's `caps` instead of fresh ones (the fuzz has no skills catalog, so it cannot see it; checked by reading, same as the old code).
+
+**Attacks tried / what holds**
+- Steering window: no `await` between either last drain and its `turn_end`; both hooks synchronous by type.
+- Cancel and errors: every old abort check has its counterpart; same throws, same text kept.
+- Commit order: assistant push → `history_commit` → tools, unchanged.
+- Single broker: gate construction and `runToolCalls` untouched; no `cli` / `daemon` / `client` change.
+- Goldens: the OLD loop passes HEAD's fixtures 37/37 ×3; `git diff 97557603f HEAD -- packages/agent/test` is empty; HEAD 4/4 when run concurrently.
+- Internal: `executor-min` / `inline-images` are imported only by `run.ts` and a kernel test, and not exported by `index.ts`; the package is private.
+- Acceptance 1: `git diff --diff-filter=MDR 209ceb2c8 -- packages/{agent,providers,core,daemon,cli}/test` is empty. `kernel/test/journey.test.ts` (outside that list) only turns `test.failing` into `test`, assertions unchanged.
+- Merge with today's `main`: no textual conflict.
+
+**Executor behaviour.** Faithful move, honest record. The shared blind spot was treating the goldens as the proof of identity: they leave the paths of finding 4 open.
+
+## Execution — S2a round 3
+
+*— claude-opus-5-5, 2026-12-26 — answers «## Review — S2a (second reviewer, Opus 5.6)»*
+
+- **Finding 1 (fixed, `53d44f3d0`).** `toolsForRound().events` is now an `Iterable`
+  iterated lazily by the kernel (`kernel/src/loop.ts`, `LoopHooks.toolsForRound`);
+  tentacle's is a generator that adds each text to `shownPrivacyNotices` right before
+  IT is yielded (`agent/src/agent.ts`, `toolsForRound`) — the old per-notice
+  mark-at-yield. Red first: new `agent/test/privacy-notice-yield.test.ts` (two tools,
+  two DISTINCT notices, the consumer `break`s after the first; the next turn must
+  show the second) — RED on HEAD `472554da5` on the assertion (`Expected
+  ["step count goes to the provider"]`, `Received []`), GREEN on the old loop
+  (`209ceb2c8`'s `agent.ts`), GREEN after the fix.
+- **Finding 2 (second reviewer's reading adopted).** Restored `8604b7492`'s gated
+  `agent-task-lane` scenario + fixture (child two answers once the parent yielded
+  child one's result: completion order). Green 3/3 on the old `agent.ts`
+  (`209ceb2c8`) and 3/3 on HEAD. Mutation `await Promise.resolve()` at round top in
+  `loop.ts`: the gated golden stays green 3/3 (no semantic change), while the
+  ungated original (`97557603f`) goes red under the same mutation — the microtask
+  pin is gone. Round 2's note "was unnecessary and weakened the pin" is superseded.
+- **Finding 4 (goldens added; recorded on the OLD loop, never on new code).**
+  13 scenarios, recorded with `LOOP_GOLDEN_WRITE=1` while `agent.ts` was
+  `209ceb2c8`'s, green 3/3 there, then HEAD's `agent.ts` restored and green 3/3:
+  `cancel-in-server-window` (abort after `roundContext`), `cancel-in-preflight-count`
+  (abort on a full preflight; `autoCompact: false`, so without the loop's own check
+  the ladder would fail the turn — with compaction on, `recoverContext`'s own abort
+  check made that mutant equivalent), `cancel-in-final-catch`,
+  `refused-retry-keeps-the-step` / `length-retry-keeps-the-step` (`budgetFrom++` on
+  both retries, `maxIterations: 1`), `empty-rounds-reset-by-progress`,
+  `voice-steer-before-report` (`beforeFinalRound`: the report carries the spoken
+  line), `steer-before-note-at-round-top`, `leak-twice-second-text-dropped`,
+  `final-plan-full-not-sent`, `final-plan-counts-the-nudge` (final `maxTokens`
+  12651), `ladder-retry-context-line` (`unseen = 0` on a retry, context awareness
+  on), `final-report-anchors-nothing` (the next turn's clamp). Helpers only gained
+  `countTokens` in `ModelExtras` and an optional per-round override in `climbing`.
+  Each listed mutant applied to HEAD (`loop.ts` / `agent.ts`, restored byte-equal):
+  **13/13 killed**, each by its golden.
+- **Findings 3 and 5** in «### Notes / debt» (the debt note now names the
+  `agent-task-lane` golden and the 3 → 4 microtask fact; `runLoop` without
+  `runTools` is S3 debt).
+- **Unchanged tests.** `git diff --diff-filter=MDR 209ceb2c8 --
+  packages/{agent,providers,core,daemon,cli}/test` is EMPTY (the golden file and
+  fixtures are additions vs the merge-base); the 37 existing fixtures are
+  byte-identical to `8604b7492`'s. Goldens: 50.
+- **Gate:** `bun run check` exit 0 — typecheck + lint clean (4099 files) + **30700 pass,
+  29 skip (opt-in), 0 fail** (30729 tests, 2161 files). The run before it had 11 fails,
+  all `ECONNREFUSED` to localhost mock servers in `providers/test/openai-images.test.ts`,
+  `tool-call-split-e2e.test.ts` / `tool-call-stream.test.ts` (load avg ~10 from other
+  sessions; files untouched by this branch): 21/21 ×3 alone, 0 fail in the next full
+  run — the same class as round 2, recorded, not hidden.
+
+## Review — S2a round 3 (Opus 5.6)
+
+*— claude-opus-5-6, 2026-12-26. Same reviewer as «second reviewer»; different model from the executor (claude-opus-5-5), same family.*
+
+**VERDICT: APPROVE** — findings 1, 2 and 4 fixed, 3 and 5 recorded as S3 debt; no new blocking finding. The harness bench vs `main` is still not recorded and stays the merge gate.
+
+**Gate.** Three full `bun run check` runs, typecheck + lint clean each time (4099 files); the last one is green.
+- Run 1: 30699 pass / 1 fail, `exec/test/process-tree.test.ts` (a timeout kill; my clones were being copied meanwhile, load ~16). Alone: 17/17.
+- Run 2: 30694 pass / 6 fail, all in `providers/test/anthropic-provider.test.ts`; the errors shown are `ECONNREFUSED` to its own `localhost` mock server. Alone: 26/26 ×5.
+- Run 3: **exit 0, 30700 pass / 29 skip / 0 fail** (30729 tests, 2161 files).
+
+This branch does not touch `packages/exec` or `packages/providers`.
+
+**Differential fuzz** (rebuilt, `209ceb2c8`'s `agent.ts` vs HEAD's): 42 000 seeds × 3 turns, ~23 700 early consumer `break`s included: **0 differences** (round 2 had 168 in 20 000).
+
+**Finding by finding**
+1. **Fixed.** `events` is a lazy `Iterable`, each notice marked right before its own yield. Marking eagerly again turns `privacy-notice-yield.test.ts` red and gives 29 fuzz differences in 1 500 seeds.
+2. **Fixed.** The gated `agent-task-lane` is back, fixture identical to `8604b7492`; one extra microtask at round top leaves all goldens green.
+3. **Recorded** in Notes / debt, with the golden and the 3 → 4 microtask fact.
+4. **Fixed.** The 13 mutants of my list are now each killed by the golden written for it. **Provenance:** the 50 golden tests pass 3/3 with `209ceb2c8`'s `agent.ts`, and re-recording there gives the same content (only the formatter's array wrapping differs). So the fixtures ARE the old loop's traces, whatever the order of the commits.
+5. **Recorded** as S3 debt; unreachable today.
+
+**Mutations** (39, in scratch clones): 36 killed by the goldens, the kernel loop test, the notice test or the other agent tests (`harness-*` files not run on mutants). The other 3: the extra microtask, meant to stay green; late notes before the late drain, equivalent; and the note below.
+
+**Acceptance 1** holds: `git diff --diff-filter=MDR 209ceb2c8 -- packages/{agent,providers,core,daemon,cli}/test` is empty.
+
+**Notes (not blocking)**
+- Still unpinned: the final report projecting with FRESH capabilities instead of the round's (`agent.ts`, `projectHistory("final")`). Neither the tests nor the fuzz (no skills catalog) see it; the code reads the same as the old one. Worth one golden before S2b: a skill switched off during the last tool.
+- The `ECONNREFUSED` failures have now hit rounds 2 and 3. A `port: 0` server reached through `localhost` looks like the port-stealing class of AGENTS §9; not proven. It deserves its own `fix` task, outside this slice.
+
+## Execution — S2a merge gate (harness bench)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-26*
+
+Owner rule: a core-loop change needs a general harness bench vs main before merge. A/B on the local Qwen engine, 22 tasks × 2 reps per arm (passes A,B,A,B; one partial pass excluded after the driver was killed by a tool time limit and redone in full), same sampling and inline cap, images verified by sha:
+
+| | A main (merge-base) | B S2a tip `f46d243b8` |
+|---|---|---|
+| pass /44 | 38 | 39 |
+| median turns | 13.5 | 13.5 |
+| output tokens/s of model time | 647 | 652 |
+| timeouts | 0 | 1 (a model-launched 2400 s optimizer; graded PASS; same task 140 s on rep 2) |
+
+Same-config reference range 34–41/44, so +1 is noise. Summed wall time is higher on B (4531 s vs 1516 s): it sits in a few long tails made of commands the model chose (a deadlocked `go test`, its own optimizer run), not in model time (throughput per request identical; B emitted ~17 % more output tokens in ~16 % fewer turns, sampling variance at temperature 0.6). Per-task medians are equal. Verdict: **NEUTRAL**, merge allowed. The suite does not stress steering, compaction or resume; those stay pinned by the golden traces and the differential fuzz (42 000 seeds, 0 differences).

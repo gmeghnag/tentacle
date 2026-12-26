@@ -1,0 +1,268 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    ["agentJobs.userMessage"],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          }
+        ],
+        "tools": [
+          {
+            "name": "notify_now",
+            "description": "fires a child notify from inside a call",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 30,
+          "completionTokens": 4
+        },
+        "round": 0,
+        "messages": 1
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_start",
+        "id": "c1",
+        "name": "notify_now",
+        "arguments": "{\"text\":\"found X\"}"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_phase",
+        "id": "c1",
+        "phase": "running"
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "tool:notify_now",
+        "ms": 3000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "tool_result",
+        "id": "c1",
+        "name": "notify_now",
+        "result": {
+          "content": "ok"
+        },
+        "durationMs": 1000
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "history_commit"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "context_note",
+        "text": "[sub-agent sa-1 → you] found X\n(background sub-agent sa-1 (map repo) sent this while it was running. To answer, use agent_control({ action: \"message\", agent_id: \"sa-1\", text }). Its final report still arrives as a [background] note.)",
+        "reason": "background_exit"
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "go"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "toolCalls": [
+              {
+                "id": "c1",
+                "name": "notify_now",
+                "arguments": "{\"text\":\"found X\"}"
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "ok",
+            "toolCallId": "c1",
+            "durationMs": 1000
+          },
+          {
+            "role": "user",
+            "content": "[sub-agent sa-1 → you] found X\n(background sub-agent sa-1 (map repo) sent this while it was running. To answer, use agent_control({ action: \"message\", agent_id: \"sa-1\", text }). Its final report still arrives as a [background] note.)",
+            "note": {
+              "kind": "subagent_message",
+              "id": "sa-1"
+            }
+          }
+        ],
+        "tools": [
+          {
+            "name": "notify_now",
+            "description": "fires a child notify from inside a call",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": ["text"],
+              "additionalProperties": false
+            }
+          }
+        ]
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "reasoning",
+        "delta": "thinking "
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "seen"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 40,
+          "completionTokens": 3
+        },
+        "round": 1,
+        "messages": 4
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 2000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "go"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "c1",
+          "name": "notify_now",
+          "arguments": "{\"text\":\"found X\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "content": "ok",
+      "toolCallId": "c1",
+      "durationMs": 1000
+    },
+    {
+      "role": "user",
+      "content": "[sub-agent sa-1 → you] found X\n(background sub-agent sa-1 (map repo) sent this while it was running. To answer, use agent_control({ action: \"message\", agent_id: \"sa-1\", text }). Its final report still arrives as a [background] note.)",
+      "note": {
+        "kind": "subagent_message",
+        "id": "sa-1"
+      }
+    },
+    {
+      "role": "assistant",
+      "content": "seen",
+      "thought": {
+        "ms": 2000
+      }
+    }
+  ]
+}

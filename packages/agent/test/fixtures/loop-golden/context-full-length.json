@@ -1,0 +1,81 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "resettati"
+          }
+        ],
+        "tools": [],
+        "maxTokens": 32768
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "text",
+        "delta": "partial"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "usage",
+        "usage": {
+          "promptTokens": 113900,
+          "completionTokens": 1000
+        },
+        "round": 0,
+        "messages": 1
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:decode",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ],
+    [
+      "error",
+      {
+        "$error": "ContextFullError",
+        "message": "the context window is full (114.9k of 115k tokens): the model stopped for lack of room, not at its output limit — not asking it to continue. Make room with /compact or /clear, or use a model with a larger window — automatic compaction is off (context.autoCompact)."
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "resettati"
+    },
+    {
+      "role": "assistant",
+      "content": "partial"
+    }
+  ]
+}

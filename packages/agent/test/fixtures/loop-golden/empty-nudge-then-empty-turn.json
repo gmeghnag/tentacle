@@ -1,0 +1,155 @@
+{
+  "timeline": [
+    [
+      "turn",
+      {
+        "messages": 1
+      }
+    ],
+    [
+      "hooks.notifyModelRequest",
+      {
+        "sessionId": "S",
+        "iteration": 0,
+        "messages": 1,
+        "toolNames": []
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "context_note",
+        "text": "Continue with the task.",
+        "reason": "continue"
+      }
+    ],
+    [
+      "hooks.notifyModelRequest",
+      {
+        "sessionId": "S",
+        "iteration": 1,
+        "messages": 2,
+        "toolNames": []
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "role": "user",
+            "content": "Continue with the task."
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "hooks.notifyModelRequest",
+      {
+        "sessionId": "S",
+        "iteration": 2,
+        "messages": 2,
+        "toolNames": []
+      }
+    ],
+    [
+      "model.stream",
+      {
+        "messages": [
+          {
+            "role": "user",
+            "content": "hi"
+          },
+          {
+            "role": "user",
+            "content": "Continue with the task."
+          }
+        ],
+        "tools": []
+      }
+    ],
+    [
+      "trace",
+      {
+        "phase": "model:ttft",
+        "ms": 1000,
+        "ok": true
+      }
+    ],
+    [
+      "hooks.turnEnd",
+      {
+        "sessionId": "S",
+        "reason": "end_turn",
+        "lastAssistantMessage": "",
+        "continued": 0
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "empty_turn"
+      }
+    ],
+    [
+      "event",
+      {
+        "type": "turn_end",
+        "reason": "end_turn"
+      }
+    ],
+    [
+      "onTurnFinished",
+      {
+        "sessionId": "S"
+      }
+    ]
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "hi"
+    },
+    {
+      "role": "user",
+      "content": "Continue with the task."
+    },
+    {
+      "role": "assistant",
+      "content": ""
+    }
+  ]
+}
