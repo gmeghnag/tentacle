@@ -781,3 +781,28 @@ optional adapter; the executor unified in S2b before anything is published.
 - **Scope, binding (owner):** OpenAI-compatible + Anthropic APIs, the core loop, vision, tool-call function definitions. Browser, desktop and every accessory feature stay OUT.
 - **One loop:** tentacle itself consumes the kernel (option C), never a fork.
 - **Still open, decided with the owner before the slice that needs it:** the first outside consumer (before S4; the eval's rule), the public name and npm scope (before S3; the `@tentacle` scope's availability is unverified — the npm search shows no `@tentacle/*` package), the `0.x` stability promise (before S3).
+
+## Plan review
+
+*— claude-opus-5-5 (fresh context, same model as the planner: shared blind spots possible; a different model is advisable for S2a/S2b code review), 2026-12-26 — plan only, no gate run (no code yet)*
+
+**VERDICT: REQUEST-CHANGES** — the shape (option C, one loop, S0 standalone) holds; the proofs that are supposed to protect S2a/S2b are partly vacuous, and S1's "tests unchanged" claim is false as written.
+
+**Premises.** Checked every `agent.ts` line cited (≈140), `AgentConfig` = 37 fields (TRUE), C4 correction (TRUE: only `subagent.ts`), `export *` = 92 (TRUE), C11 additions (`images.ts:475/478`, `list-models.ts:108`, `connect-timeout.ts:124`, `decision-http.ts:13`: TRUE), `local-gate.ts:198-201` (TRUE), `tool.ts:257`, `registry.ts:62-64` (TRUE), constructors `wiring.ts:1862` / `subagent.ts:617` (TRUE), `integration.test.ts:475` (TRUE), providers read only role/content/toolCalls/toolCallId/attachments/reasoning (TRUE), only other `model.stream` is `compact.ts:113` (a summary call, not a loop: TRUE). No `AgentConfig` field forces a second loop.
+
+**Findings**
+
+1. **Steering-window mutation is vacuous.** `integration.test.ts:475` pins "no **macrotask**"; the planned mutation `await Promise.resolve()` after `drain()` is a microtask and leaves it green (and goldens too). Use `await new Promise((r) => setTimeout(r, 0))`. The planned kernel test "no microtask gap between `drain` and `turn_end`" is unsatisfiable: today `steerEvent` yields sit inside that window (`:2620-2623`, `:2843-2846`) — assert macrotask only.
+2. **`betweenRounds` must be synchronous too.** `flushMidTurn` runs inside the no-await window (`:2618`); the plan types only `drain` as sync.
+3. **Mapping is not complete.** Unmapped: `hooks.notifyModelRequest` (`:2318`, `:2778`) and `turnEndNotify` via `notifyTurnEnd` (`:3089`, 14 call sites); `await this.serverWindow()` (`:2184`, the round's one await before the drain; feeds prune/context/plan); the `privacy_notice` yield from `offerNotice` (`:2217-2223`) — `toolsForRound` returns defs, no event channel; `anchorContext(messages, sent, usage)` (`:2343`) needs `sent` from request build inside `observeRound`. None needs a second loop, but the table claims "all".
+4. **Goldens miss side effects and determinism.** They record events/messages/requests, not hook side effects (`notifyModelRequest`, `turnEndNotify`, trace, `onTurnFinished`) — order drift there is invisible; add a recorded call log. `thinking.fact()` rides on messages and uses `performance.now()` unless `now` is injected — say the fixtures inject `now`. Missing scenarios: `agent_task` lane / parallel group, pre-flight `contextReset` gate (`:2256`), `session_start` hook, `privacy_notice`, `serverWindow`.
+5. **S1 `git mv` breaks "every providers/core test unchanged".** 15 provider test imports are deep paths to moved modules (`../src/anthropic-provider.ts` ×6, `openai-provider.ts` ×3, `anthropic-cache.ts` ×2, `json-schema-2020.ts`, `server-facts.ts`, …) and 4 `core/test` files deep-import moved helpers. Plan shim re-export files at the old paths (and say so), or accept test edits and drop the claim.
+6. **S1 default flip breaks an unchanged test.** Kernel `frameTools` default `[]` + providers re-export ⇒ `desktop-frame-budget.test.ts:50` (`selectToolImages(messages)` via `../src/index.ts`) loses desktop selection. The providers re-export must bind `DESKTOP_FRAME_TOOL_NAMES`.
+7. **S2b single-broker mutation is vacuous.** Tentacle always passes `authorize`, so a kernel allow-all default is never reached. Mutate tentacle's binding (`allowAll` in place of `PermissionGate`) and/or the kernel ignoring the caller's `authorize`.
+8. **Journey sequencing is inconsistent.** It goes "GREEN in S2a", but `runAgent` and the inline-bytes `AttachmentSource` (assertion (a)) are in S3's `public.ts`. Either add a minimal `runAgent` + inline source to S1/S2a's file list, or say GREEN in S3.
+9. **S0 silent drop.** `crypto.subtle` missing ⇒ every image ref skipped like a hash mismatch: a silent loss of all images. Fail loud (typed error) instead. The graph test must also walk `@tentacle/protocol` (core imports it at runtime), not only core.
+10. **Nits.** Counts: agent test files 111 (not 112), `test(` 1370, providers tests 36 (not 37), `new Agent(` in 271 test files. S0 leaves the desktop name in the "web" providers (C11's desktop half lands in S1) — state it. Scope: the executor's `laneOf`, `contextReset` interception and `resetBudget` outcome are accessory concepts — keep them in `./internal`, never the façade.
+
+**Attacks tried:** a field forcing a second loop (none; `compact.ts` is one call); an await reopening the steering window (found 1, 2); hidden side-effect hooks (found 3, 4); test-unchanged claim vs `git mv` (found 5, 6); vacuous mutations (found 1, 7); S0 alone (holds: core barrel has no `node:`/`Buffer`; `protocol/src/json-schema.ts` `node:fs` is not exported by the barrel).
+
+**Planner behaviour:** careful and source-faithful on `agent.ts`; weaker on test mechanics (mutations, import paths).
