@@ -144,8 +144,12 @@ export interface LoopHooks<
   drain?(): readonly LoopInjection<M, E>[];
   /** Notes delivered at the boundary (pushed by the hook), their events — SYNCHRONOUS. */
   betweenRounds?(): readonly E[];
-  /** The round's tool definitions, and events to yield right after (a privacy notice). */
-  toolsForRound?(): { readonly tools: readonly ToolDefinition[]; readonly events?: readonly E[] };
+  /**
+   * The round's tool definitions, and events to yield right after (a privacy
+   * notice). `events` is iterated lazily, one yield per item: a caller that
+   * marks a notice shown marks it as IT is yielded.
+   */
+  toolsForRound?(): { readonly tools: readonly ToolDefinition[]; readonly events?: Iterable<E> };
   /** Before the request is built, over the round's tools (tentacle: prune + context line). */
   beforeRequest?(tools: readonly ToolDefinition[], context: unknown): void;
   /**

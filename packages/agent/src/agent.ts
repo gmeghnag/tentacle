@@ -2220,14 +2220,20 @@ export class Agent {
         toolsForRound: () => {
           caps = this.capabilities();
           tools = this.projectedTools(caps, messages);
-          const events: AgentEvent[] = [];
-          for (const def of tools) {
-            const text = this.config.tools.get(def.name)?.offerNotice?.();
-            if (text !== undefined && !this.shownPrivacyNotices.has(text)) {
-              this.shownPrivacyNotices.add(text);
-              events.push({ type: "privacy_notice", text });
+          // Lazy: each notice is marked shown right before IT is yielded, so a
+          // consumer that stops at the first never loses a later one.
+          const offered = tools;
+          const registry = this.config.tools;
+          const shown = this.shownPrivacyNotices;
+          const events = (function* (): Generator<AgentEvent> {
+            for (const def of offered) {
+              const text = registry.get(def.name)?.offerNotice?.();
+              if (text !== undefined && !shown.has(text)) {
+                shown.add(text);
+                yield { type: "privacy_notice", text };
+              }
             }
-          }
+          })();
           return { tools, events };
         },
         // A prune batch first (it changes what is sent), so the context line
