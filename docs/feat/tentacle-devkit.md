@@ -966,3 +966,19 @@ F1 closed (macrotask mutation; kernel window test asserts macrotask only). F2 cl
 - **F2 (fixed).** The identifier scan strips `globalThis.` first (so `globalThis.process` is seen) and also flags `Bun.<member>`. Core's own `Bun` mentions are only comments and a type annotation (`workflow-spec.ts`), not matched.
 - **F3 (fixed).** `frameTools` is now also a trailing parameter of `resolveImages` and `buildImageOptions` (`images.ts`), default unchanged. The providers' constructors do not pass it yet — that plumbing is S1 (kernel default `[]` + bound wrappers).
 - **Gate:** `bun run check` green — typecheck + lint clean + 30599 pass, 0 fail, 29 skip.
+
+## Review — S0 round 2
+
+*— claude-opus-5-5, 2026-12-26 (same reviewer context as round 1; executor claude-sonnet-5-5)*
+
+**VERDICT: APPROVE** — F1 and F2 closed and proven by mutation; F3 closed with one nit left.
+
+**Re-run mutations** (each reverted, tree clean):
+- F1: `Buffer.from` in `server-facts.ts` → red (identifier test); multi-line `node:fs` import in `sampling-fields.ts` (unwalked before) → red (specifier test); multi-line `node:crypto` in `images.ts` → red (specifier + bundle); walk not following `@tentacle/*` → red (coverage + new scanned == bundled assertion).
+- F2: `globalThis.process` in `sse.ts` → red; `Bun.env` in `retry.ts` → red.
+- F3: plumbing present in `resolveImages`/`buildImageOptions` (`images.ts:398`, `:440`), defaults unchanged.
+- The test also passes when run from `packages/providers` (the `process.cwd()` resolve does not depend on the repo root).
+
+**Nit (non-blocking, for S1):** no test pins the new `frameTools` pass-through: dropping it from the `resolveImages` → `selectRequestImages` call leaves all 9 tests green. S1's bound wrappers should pin it.
+
+**Gate** (`bun run check`, rerun): typecheck + lint clean, **30599 pass, 29 skip, 0 fail** (30628 tests, 2153 files) — identical to round 1, nothing new broken.
