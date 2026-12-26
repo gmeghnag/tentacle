@@ -377,6 +377,155 @@ None of this can run in CI, and the docs say so.
 - **Order, revised by the owner 2026-12-07:** S4–S5 NO LONGER wait for voice-conversation P2b — they start as soon as the S0 spike passes. Whichever of S4/S5 and P2b lands second adapts the shared `UIBackgroundModes` line and the foreground gate (`holdWhile(active)` beside `hold(ms)`). S0 stays the gate: if it fails (e.g. location needed to survive the background), S4–S5 are re-planned first.
 - **Q1–Q7, Q9–Q11 (2026-12-07): as recommended** — S0 spike first; data to ONE `serve` chosen in phone Settings; daemon window memory-only (HR/RR 12 h, ACC 30 min raw, last 5 ECG); no location in v1; tool results persist like any tool output; `sensors` group off by default, effective only once a source was seen; HR zones from a phone-set max HR; no Mac BLE in v1; order S0 now, S1–S3 now (tool-toggles merged fb644eb4), S4–S5 after voice-conversation P2b; S8 parked.
 
+### Implementation — S4
+
+*— claude-opus-5-5, 2026-12-26*
+
+> **Slice:** `feat/mobile-sensors-native` · **Size:** M (one new Expo module + one plugin + two TS seams; with `PolarDriver` it becomes L, see Q12) · **Blast:** load-bearing (a new iOS background mode, App Review 2.5.4, the app's first CoreBluetooth code) · **Suited:** Opus executes; **mandatory fresh-context Review**. · **Changelog:** none (S6 makes it user-visible).
+
+Verified against `main` at `8ab2df0fd` (2026-12-26). Line numbers are from that tree.
+
+#### Load-bearing assumption
+
+**ONE `CBCentralManager`, created by native code with a restoration identifier and independent of the JS runtime, keeps the strap's 0x2A37 notifications flowing while the app is backgrounded and locked, and hands them to JS through a bounded native buffer, so no sample needs JS to be running at the instant it arrives.**
+
+- The background half is proven on the owner's phone by S0 (Execution, *S0 spike*): 2537 of 2548 samples in background, max gap 2.5 s, one process for 42.5 min, no suspension (tick gaps ≤ 5.3 s).
+- The restoration half (memory kill → relaunch into background with the subscription) is **not** proven: S0 never saw a kill. It is S4's device check (Tests, *on the device*), not an assumption the design may lean on silently. If restoration fails on the device, the design does not change: the next foreground launch reconnects (S0's `poweredOn` path), and the gap is reported as `gapBefore`.
+
+#### Preconditions (verified)
+
+- **Expo module layout.** A local module is `apps/mobile/modules/<name>/{expo-module.config.json, ios/*.swift, ios/<Name>.podspec, README.md}`; the config lists `apple.modules` (`modules/tentacle-speech/expo-module.config.json:1-6`); the podspec targets iOS 18.0 and depends on `ExpoModulesCore` only (`ios/TentacleSpeech.podspec:9,14,17`), matching `deploymentTarget: "18.0"` (`app.json:52`). Four modules exist today: `tentacle-clock`, `-pq`, `-preview`, `-speech`. None uses CoreBluetooth (`grep -rn CoreBluetooth apps/mobile/src apps/mobile/modules` → nothing).
+- **AppDelegate hook for restoration.** Autolinking reads `apple.appDelegateSubscribers` from a module's `expo-module.config.json` (`expo-modules-autolinking` 58.0.14, `build/platforms/apple/apple.js:146`); the base class is `BaseExpoAppDelegateSubscriber` + `ExpoAppDelegateSubscriberProtocol` (`expo-modules-core` 58.0.24, `ios/AppDelegates/ExpoAppDelegateSubscriber.swift:7-25`). No module in the app uses one yet.
+- **Config plugins.** The only local plugin is `modules/tentacle-speech/app.plugin.js:9-18`: a plain function that spreads `config.ios.infoPlist` and adds its key; registered at `app.json:79`; tested by importing it (`test/pairing-guards.test.ts:245-264`). Usage strings shared by two plugins must agree (P4, `app.plugin.js:3-5`).
+- **No `UIBackgroundModes` today, and a test says so.** `app.json:35-40` (the whole `infoPlist`) has none; `test/voice-wiring.test.ts:110-114` ("F6: no background audio") asserts `app.json` does not contain the string. That test reads only `app.json`, so a plugin-written key would pass it vacuously (see Files).
+- **voice-conversation P2b is not built.** No `BackgroundAudio.swift` / `NowPlaying.swift` in `modules/tentacle-speech/ios/` (it holds `AnalyzerEngine`, `RecognizerEngine`, `SpeechCore`, `TentacleSpeechModule`); `TODO.md:91` lists the phone slices as open. Its plan writes `UIBackgroundModes: audio` from the **speech** plugin (`docs/feat/voice-conversation.md:249`). So two plugins will write the same array: each must **append its own entry**, never assign the array.
+- **One native seam per feature.** A structural port with no native import (`src/speech-native.ts:1-9`) and ONE file calling `requireOptionalNativeModule` (`src/speech-native-expo.ts:1-11`, null on a build without the module), pinned by `test/voice-wiring.test.ts:84-96` and `:98-108` (module name, config and Swift `Name(...)` agree). `src/pq-native-expo.ts:11-14` is the same shape.
+- **Swift logic is tested on macOS against shared fixtures.** `apps/mobile/native-tests/PushCoreTests/Package.swift` compiles a module's Foundation-only core through a `Sources/<Core>` symlink (`ClockCore` ← `modules/tentacle-clock/ios/ClockCore`, `PqCore` ← `modules/tentacle-pq/ios/PqCore`) against fixtures under `apps/mobile/test/fixtures/`; run by `bun run test:swift` (`package.json:43`), macOS only, outside `bun run check`.
+- **The pure core S4 feeds already exists (S1).** `reduceRegistry` and `RegistryEvent` (`packages/core/src/sensors/registry.ts:33-74`, with "a late BLE callback after `forget` … returns the SAME state plus `ignored: true`", `:8-11`); the outbox's `AppendInput` / `append` (`outbox.ts:36, 153`); `validateBatch` (`sample.ts:57`); the wire shapes `SensorInfo`, `SensorBatch` with `dt` for event channels, and the id rule `"<driver>:<hardware id>"` (`packages/protocol/src/sensor.ts:39-90`).
+
+#### Design
+
+1. **Native, `apps/mobile/modules/tentacle-sensors/`** (copies `tentacle-speech`'s layout).
+   - `SensorHub` (singleton) owns the app's **only** `CBCentralManager`, created on the main queue with `CBCentralManagerOptionRestoreIdentifierKey` = one constant and `ShowPowerAlert: false`. It is created **lazily**: on the first JS call that needs Bluetooth (`state()` with `ask: true`, `scan`), or at launch by the AppDelegate subscriber when (a) the launch options carry `UIApplication.LaunchOptionsKey.bluetoothCentrals`, or (b) a persisted "has paired sensors" flag is set. Never otherwise: creating a central is what shows the iOS Bluetooth prompt, which must follow a user action (F-S4-2).
+   - `SensorDriver` protocol (as in Design §1) with ONE driver in S4: `HrsDriver` (0x180D/0x2A37 notify, 0x180F/0x2A19 read + notify when offered). `PolarDriver` is Q12.
+   - `SensorCore/` (Foundation only, no CoreBluetooth): the 0x2A37 parser (uint8/uint16 HR, contact bits → `contact` only when "supported", energy skipped, RR in 1/1024 s → ms, truncated → nil), the 0x2A19 parser, and the **batcher**: per `(sensor, channel)` a bounded ring (default 900 samples ≈ 15 min at 1 Hz) that emits event-channel batches `{t0, dt[], v[]}` and counts drops; a flush after a drop marks `gapBefore`. This is the S0 spike's parser hardened; the spike's six hand-built cases become the fixture.
+   - **Scan** only in the foreground, filtered on `[180D]` (a background scan needs a service filter anyway; the filter also keeps unrelated devices out of the list). **Connect** keeps a pending `connect` after every disconnect and on `poweredOn` (S0's path, which reconnected in 2 s in background; no `EnableAutoReconnect` option).
+   - **Restoration:** `willRestoreState` re-adopts the peripherals, re-sets their delegate, and re-enables 0x2A37 notify if it is off. Paired peripheral identifiers and the recording flag live in the module's own `UserDefaults` suite (local only; the identifier is a per-install UUID, never sent except as the `hrs:<uuid>` sensor id S1 already defines).
+   - **Delivery to JS:** one `batches` event at most every `flushMs` — 1000 ms while the app is active (the live view), 10 000 ms in the background — plus `drain()` for a JS runtime that starts late (a restoration relaunch). Never one event per sample (Design §1).
+   - The native side **decides nothing** beyond BLE mechanics: no zones, no folds, no retention policy, no upload (S5).
+2. **Expo glue `TentacleSensorsModule`**, `Name("TentacleSensors")`. Functions: `state({ask})` → `{bluetooth: "on"|"off"|"resetting"|"unsupported"|"unauthorized", auth: "granted"|"denied"|"restricted"|"undetermined", restored: boolean}`, `scan(on)`, `pair(peripheralId)`, `forget(sensor)`, `setRecording(on)`, `drain()`. Events: `state`, `discovered {peripheralId, name, rssi, services}`, `link {sensor, kind, reason?}`, `info {SensorInfo}`, `batches {batches[], dropped}`.
+3. **AppDelegate subscriber `TentacleSensorsAppDelegate`** (registered in `expo-module.config.json` `apple.appDelegateSubscribers`): in `didFinishLaunchingWithOptions` it instantiates `SensorHub` under the conditions in 1, so the central with the same restore id exists before iOS delivers restored state.
+4. **Config plugin `modules/tentacle-sensors/app.plugin.js`** — the single writer of `NSBluetoothAlwaysUsageDescription` and of the `bluetooth-central` entry. It appends `bluetooth-central` to `UIBackgroundModes` (creating the array if absent), de-duplicates, and keeps every other entry and its order. It writes no `bluetooth-peripheral`, no `location`, no `NSBluetoothPeripheralUsageDescription` (pre-iOS-13). String: *"tentacle connects to your heart-rate strap to record your workout, also while the iPhone is locked"* (App Review wording, F-S4-1).
+5. **JS seams (`apps/mobile/src/`).**
+   - `sensor-native.ts`: the structural `SensorPort` (types only, no native import).
+   - `sensor-native-expo.ts`: the ONE `requireOptionalNativeModule("TentacleSensors")`; null on Android or an older build ⇒ the feature is absent (S6 hides it).
+   - `sensor-bridge.ts`: **pure**, React-free. Maps port events to `RegistryEvent`s (`reduceRegistry`), maps `batches` to S1's `AppendInput` after `validateBatch` (drops and counts out-of-bounds, never "fixes"), and maps `state` to a written status key (`"bluetooth-off"`, `"permission-denied"`, …) that S6 renders. S5's outbox consumes the `AppendInput`s; S4 only proves they are produced.
+   - `test/fake-sensor-port.ts`: the **fake driver**, a `SensorPort` that replays a scripted stream (synthetic RR/HR series and lifecycle events), driven by `tick()`, no timers.
+
+#### Files (dependency order)
+
+1. `apps/mobile/modules/tentacle-sensors/{expo-module.config.json, app.plugin.js, README.md}` — new.
+2. `apps/mobile/modules/tentacle-sensors/ios/{TentacleSensors.podspec, TentacleSensorsModule.swift, TentacleSensorsAppDelegate.swift, SensorHub.swift, SensorDriver.swift, HrsDriver.swift, SensorCore/SensorCore.swift}` — new. Podspec adds `s.frameworks = 'CoreBluetooth'`.
+3. `apps/mobile/native-tests/PushCoreTests/{Package.swift (+ target SensorCore), Sources/SensorCore (symlink), Tests/PushCoreTests/SensorCoreTests.swift}` + `apps/mobile/test/fixtures/hrm-2a37-v1.json` — new/changed.
+4. `apps/mobile/app.json` — register `./modules/tentacle-sensors/app.plugin.js` (after the speech plugin).
+5. `apps/mobile/src/{sensor-native.ts, sensor-native-expo.ts, sensor-bridge.ts}` — new.
+6. `apps/mobile/test/{fake-sensor-port.ts, sensor-bridge.test.ts, sensor-plugin.test.ts, sensor-wiring.test.ts}` — new; `apps/mobile/test/voice-wiring.test.ts:110-114` — changed: F6 now runs the plugins and asserts the effective `UIBackgroundModes` has no `audio` (the old text check stays true but would no longer test anything).
+7. This doc (Execution / Review).
+
+No protocol, daemon, client, cli or tui file changes. No `protocol.d/` note.
+
+#### Failure modes
+
+| # | Failure | Convergence |
+|---|---|---|
+| F-S4-1 | **App Review rejects `bluetooth-central`** (2.5.4: a background mode needs a user-visible feature that uses it). | S4 alone ships no UI, so a store/TestFlight-for-review build must not carry S4 without S6. The plugin is registered in S4 (dev builds need it for the device checks), so the release step is gated: S4–S6 go out in one store build, and the review note names the feature ("records a workout from a Bluetooth heart-rate strap while the phone is locked; data goes to the user's own computer"). No `location`, no `audio` added for keep-alive (Q4 stays "no": S0 needed neither). |
+| F-S4-2 | **Permission undetermined / denied / restricted.** | The central is never created at launch for a user who never paired (Design 1), so the prompt appears only after "Search" (S6). `denied`/`restricted` ⇒ `state` reports it, no scan is attempted, the bridge yields `permission-denied` (S6 shows the word + an "Open Settings" link, F8). A permission revoked while recording ⇒ `unauthorized` state ⇒ registry `disconnected{reason}`; recording stays on and resumes when granted. |
+| F-S4-3 | **Bluetooth off / resetting / unsupported.** | `poweredOff` ⇒ links reported `disconnected{reason: "bluetooth-off"}`, pending connects are dropped by iOS; on `poweredOn` the hub re-issues `connect` for every paired id (S0's path). `resetting` ⇒ wait, no new central. `unsupported` ⇒ the feature is absent. No system power alert (`ShowPowerAlert: false`); the written state replaces it. |
+| F-S4-4 | **Memory kill** (restoration). | Relaunch into background ⇒ the subscriber recreates the central with the same restore id ⇒ `willRestoreState` re-adopts and re-subscribes ⇒ samples buffer natively until JS calls `drain()`. Unproven on the device (S0 saw no kill): a device check below. If it fails, the next launch reconnects and the batcher marks `gapBefore`. |
+| F-S4-5 | **Force-quit.** | Documented: iOS does not relaunch a force-quit app for Bluetooth. Untested in S0. The hub persists `lastSampleAt`; the next launch reports `disconnected{since, reason: "app-closed"}` so S6 can write "recording stopped at 14:31 (app was closed)". Device check below records what really happens. |
+| F-S4-6 | **Strap disconnect** (range, battery, CB timeout). | Seen once in S0, outside the run: a CBError 6 timeout in background, reconnected by the pending `connect` in 2 s. Registry `disconnected → connecting → streaming`; the first batch after it carries `gapBefore`. |
+| F-S4-7 | **JS not running or slow** (restoration relaunch, JS busy). | The native ring is bounded (900 samples per channel); overflow drops the oldest, counts it, and the next emitted batch carries `gapBefore` + `dropped`. Never unbounded memory, never a silent drop. |
+| F-S4-8 | **Late callback after `forget`.** | Native cancels the connection and removes the id first; a callback already queued reaches the bridge, and `reduceRegistry` ignores it (`registry.ts:8-11`). |
+| F-S4-9 | **A strap without RR or without contact bits.** | No `rr` batch / no `contact` channel in `SensorInfo.channels`; never a fabricated `0`. |
+| F-S4-10 | **Malformed notification** (truncated, odd RR byte). | The parser returns nil or drops the trailing byte (fixture cases); counted, never crashes. |
+| F-S4-11 | **A second `CBCentralManager`** (a later driver or SDK creating its own). | S4 pins exactly one `CBCentralManager(` in the module and one restore id (source test). Q12 is where a second one could come from. |
+| F-S4-12 | **Battery** (S0: 21 %/h with 19 unlocks, see Execution). | S4 adds no per-sample JS work: background delivery is one event per 10 s. The honest number is S5's measurement with a baseline. |
+| F-S4-13 | **Version skew.** | A build without the module ⇒ `requireOptionalNativeModule` null ⇒ feature absent. No wire change in S4. |
+
+#### Tests
+
+Each new test is written first and shown **red** on the tree without the module (capability missing, §9), then green.
+
+- **Swift, `bun run test:swift`** (`SensorCoreTests.swift` against `test/fixtures/hrm-2a37-v1.json`): uint8 and uint16 HR; contact not-supported / supported-off / on; energy + RR; truncated packet; odd trailing RR byte; 0x2A19 battery; batcher: `dt` offsets from `t0`, ring overflow ⇒ `dropped` + `gapBefore` on the next batch, flush cadence. Fixture values are synthetic (no data from the owner's run).
+- **`sensor-bridge.test.ts`** with `FakeSensorPort` (`tick()`-driven, no sleeps): scan → pair → `info` → streaming registry; batches → `AppendInput`s that pass `validateBatch`; an out-of-bounds HR dropped and counted; disconnect ⇒ registry `disconnected`, next batch `gapBefore`; `bluetooth-off`, `permission-denied`, `restricted` status keys; `restored: true` with a paired id ⇒ `connecting` without a scan; a batch after `forget` ⇒ ignored; an unknown channel kept.
+- **`sensor-plugin.test.ts` — pins the key list.** Plugin on `{}` ⇒ `UIBackgroundModes` = `["bluetooth-central"]`; on `["audio"]` ⇒ `["audio", "bluetooth-central"]` (P2b's future entry kept, order kept); run twice ⇒ no duplicate; other `infoPlist` keys kept; `NSBluetoothAlwaysUsageDescription` set; never `bluetooth-peripheral`, `location`, `NSBluetoothPeripheralUsageDescription`. Plus: the plugin is registered in `app.json`; `expo-notifications` keeps `enableBackgroundRemoteNotifications: false` (`app.json:90`), so no other plugin adds a mode. Mutation check: make the plugin assign `["bluetooth-central"]` ⇒ the `audio` case fails.
+- **`sensor-wiring.test.ts`** (source pins, the `voice-wiring` pattern): only `sensor-native-expo.ts` names `"TentacleSensors"`; `expo-module.config.json` lists the module and the subscriber, and the Swift `Name(...)` agrees; exactly one `CBCentralManager(` with the restore-id key; the scan passes a `180D` filter; no `polar` / `Polar` outside driver files (device-agnostic rule); no `audio` or `location` key in the plugin.
+- **`voice-wiring.test.ts` F6** reworked as above; red check: temporarily append `audio` in the sensors plugin ⇒ fails.
+- **Journey test:** none in S4 (one client, no second principal). The umbrella journey (phone records → `serve` → `sensor_read`) is S5's, built on `FakeSensorPort` + the real daemon store.
+- **On the device (owner-assisted, recorded in Execution):** pair the H10 through the real module; a 10-min locked run whose gaps match S0; Bluetooth off/on mid-run; permission denied then granted; a memory kill (kill under the debugger with the strap streaming) ⇒ restoration or not, written down; a force-quit ⇒ what the next launch says. A generic 0x180D strap if the owner has one.
+
+#### Owner question Q12 — `PolarDriver`: S4 or S7?
+
+S0 showed that the H10 advertises 0x180D (plus Polar's `FEEE`) and that 0x180D alone delivered HR, RR on **every** sample (2548/2548) and contact. Everything S4–S6 need (HR, RR/HRV, contact, battery via 0x180F) is covered by `HrsDriver`. The H10's GATT list also shows Polar's PMD service, which ECG and ACC need, and only those need the SDK.
+
+**Recommendation: move `PolarDriver` (the Polar BLE SDK) to S7, beside ECG/ACC.** Reasons:
+- S4 stays M, with no third-party dependency, no SDK licence notice, and no extra binary size until a feature needs it.
+- The SDK brings its own BLE stack. Whether it can share the app's single central and its restoration identifier is unverified, and so is "2 simultaneous connections" (S0 did not test it). Those questions belong with the slice that needs the SDK, so S7 is planned with its own spike.
+- Owner decision 1 ("Polar support native, with the official SDK") is kept, only deferred to the slice that uses it.
+
+Cost: until S7, the H10 is the source `hrs:<id>`. When S7 adds `polar:<id>`, the daemon would see a second source for the same strap, unless S7 keeps one id per strap. The impact is small (the daemon window is memory-only, and the tools pick the most recently active source), and S7 decides it. The alternative, keeping `PolarDriver` in S4, makes S4 size L.
+
 ## Execution
+
+### S0 spike — 2026-12-26 (owner run)
+
+*— claude-opus-5-5, 2026-12-26*
+
+**What ran.** A throwaway SwiftUI app (separate bundle id, never the tentacle app), built and installed on the owner's iPhone 12 Pro from `.tentacle/tmp/mobile-sensors-spike/` (gitignored; nothing tracked changed). It had:
+- `UIBackgroundModes = [bluetooth-central]` and a restoration identifier;
+- a hand-written 0x2A37 parser;
+- a 5 s lifecycle/battery tick, an append-only JSONL log (file protection `completeUntilFirstUserAuthentication`), and `NWPathMonitor`;
+- a push of the new samples every ≥ 10 s as an **HTTPS POST**, each wrapped in `beginBackgroundTask`, to a small token-protected receiver (`sink.ts`) on a host the owner chose, reached over cellular.
+
+The phone log was pulled with `devicectl`. It was analysed with `bun analyze.ts run-2612.jsonl sink-2612.jsonl` (times in UTC). The log also holds an earlier 5-min run; the numbers below are the last run only.
+
+**The run** (the owner's description: outdoors-equivalent, phone locked in a pocket, Wi-Fi off). Run time 12:01:58 → 12:44:26 UTC, **42.5 min**.
+
+| Measure | Result |
+|---|---|
+| Samples | **2548**, of which **2537 in background**. All carried RR (2548/2548). 0 without skin contact. Median HR 157 bpm (aggregate only). |
+| Gap between samples | p50 0.99 s · p95 1.49 s · p99 1.98 s · **max 2.5 s**. 91 samples arrived < 0.2 s after the previous one (queued deliveries). |
+| Link | **0 disconnects**, 0 connect failures, 0 relaunches, 0 restorations, 0 memory warnings, one process id for the whole run. |
+| Process alive | 5 s tick gaps max 5.3 s, none > 15 s: the app was never suspended. |
+| Network | cellular only (every path update reported cellular, none Wi-Fi). |
+| Pushes | **241/241 ok** (239 in background), 0 failed, 0 background tasks expired. Latency p50 159 ms · p95 322 ms · max 748 ms. 1–12 samples per push. Time between successful pushes p95 11.2 s · **max 12.0 s**. |
+| Receiver | **2548/2548** of the run's samples received, 0 missing, no duplicates. Sample → receive delay p50 5.1 s · p95 10.0 s · max 13.0 s. |
+| Strap | The H10 advertises **0x180D** and **FEEE**. Its GATT list: 0x180D, 0x180A, 0x180F, FEEE and two Polar-specific services, one of them the PMD service ECG/ACC need. |
+| Battery | 40 % → 25 % in 0.71 h = **21.3 %/h** (1 % resolution, not charging). **19 unlocks** during the run. Low Power Mode **off** (0/509 ticks). |
+
+**Incidental, outside the run window.** Between the two runs, in the background, the strap dropped once (CBError 6, "connection timed out"). The pending `connect` re-established it in 2 s and notifications resumed.
+
+**Against S0's pass criteria** (Implementation, *Load-bearing assumption*):
+- Delivery gaps p95 ≤ 2 × the batch interval, no unreported gap > 60 s: **met**. Push gap p95 11.2 s and max 12 s against 20 s, BLE max 2.5 s.
+- ≥ 99 % of samples received within the run: **met**, at 100 %.
+- Battery ≤ 5 %/h: **not met as measured** (21.3 %/h). The number is confounded. It includes 19 unlocks of screen-on time and a cellular push every 10 s, and there is no baseline of the same phone without the spike. The 1 % resolution over 15 points is coarse. The spike's own share of the drain is unknown.
+
+**What S0 did NOT test:**
+- **The relay WebSocket to `serve`.** The push was a plain HTTPS POST, a fresh short request per batch inside its own background task. A long-lived E2E WebSocket kept usable across BLE wakes is a different path, still unproven.
+- **Force-quit behaviour.** The README's extra step was not run.
+- **The full 60 min.** The run lasted 42.5 min.
+- **The H10's "2 simultaneous connections"** (Polar SDK + 0x180D, or phone + Watch).
+- **The Polar SDK**, and with it ECG/ACC.
+- Not tested either: Low Power Mode on, an iOS memory kill and restoration, a walk out of range, and a generic non-Polar 0x180D strap.
+
+**Conclusion.**
+- **Background reception holds.** A locked iPhone in the background, on cellular, kept receiving the H10's 1 Hz HR+RR over plain 0x180D for 42.5 min with no gap over 2.5 s and no suspension.
+- **Network I/O inside the BLE wakes held a 10 s cadence**, with every sample delivered within 13 s. So the BLE half of the assumption holds on the owner's phone, and S4 (native BLE) can start. Location is not needed (Q4 stays "no").
+- **Risks still open:**
+  1. **The relay WebSocket** across BLE wakes, S5's risk. S5 must re-run a locked run over the real link before it is done.
+  2. **Battery.** 21 %/h is far above the ≤ 5 %/h target. S5 measures it with a baseline, few unlocks and 60 s batching when no coach is live (Design §7).
+  3. **Restoration after a memory kill, and force-quit**, S4's device checks.
+  4. **The full hour and Low Power Mode**, to be re-run with S5.
+  5. **The 2-connection and Polar SDK questions**, moved with Q12.
 
 ## Review
