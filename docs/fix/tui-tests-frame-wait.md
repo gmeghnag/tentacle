@@ -43,4 +43,29 @@ Edits as listed above. After, under the slow clock: foreign-turns 16 pass / 1 fa
 
 ## Review
 
-*— pending*
+*— claude-opus-5-5 (fresh context; same family as the executor, claude-sonnet-5-5), 2026-12-26*
+
+**VERDICT: APPROVE** (one nit, no change required)
+
+**Gate** (`bun run check`, rerun): exit 0 — 30635 pass / 29 skip / 0 fail (30664 tests, 2158 files); typecheck + lint clean (4043 files).
+
+**Premises**
+| Premise | Result |
+|---|---|
+| Symptom: the three sites are red under a slow pacer, on main's tests | TRUE — main's test files + slow-clock preload: T-C1, T-C4, S9b fail (+T-C8); branch: only T-C8 |
+| `hooks.ts` pacer clamps the interval to `maxMs` = max(frameMs, 250) | TRUE (`hooks.ts:121-129`, `repaint-pacer.ts` `frameFor`) |
+| Streamed `text` is the only paced event; every other event `flushNow()` | TRUE (`useTurnDriver.ts:745-749`) |
+| T-C8 is a clock artifact, not a delay race | TRUE — the history warm slices on `performance.now()` budget (`render-lines.ts:2075-2085`); +1000 ms per call ⇒ one item per slice ⇒ 20 000 slices, starves past the 20 s poll |
+| `until` throws on timeout | TRUE (`client/test/support/fakes.ts:107`); S9b's local `until` does not throw, but the unchanged `expect` that follows fails |
+
+**Mutation**: `scheduleFlush` made a no-op in `hooks.ts` ⇒ T-C1, T-C4, S9b fail (`until: timed out after 3000 ms`); reverted, `git status` clean.
+
+**Attacks tried**
+1. Product bug (text never paints / final frame missing): the throttled timer is cleared only by `flushNow` (which paints) or `noteInput` (which re-arms) — a streamed text always paints within ≤ 250 ms; no event is lost. None found.
+2. Assertion weakening: every `expect` is byte-identical; the T-C4 absence check (`split[0]` lacks `❯ mine-lost`) now runs on a frame that already holds the post-loss state — at least as strict as the old 60 ms snapshot.
+3. Under load: 8× `yes` CPU hogs, ×3 runs each — plain: 28/0 ×3; slow clock: 27/1 ×3 (T-C8 only).
+4. Absence checks still bounded: T-C1's `delay(60)` before `not.toContain("Working…")` kept; `turn_end` goes through `flushNow`, not the pacer, so it is not this race, and a slow machine fails it loudly, never vacuously.
+
+**Nit**: T-C1's post-`turn_end` check waits for a *transition* (Working… disappears), so `until(() => !frame.includes("Working…"))` would be the stricter sync point; out of scope (not pacer-driven).
+
+**Executor**: scoped, honest repro with before/after, T-C8 correctly kept out of the fix rather than "fixed" by loosening.
