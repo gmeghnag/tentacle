@@ -402,3 +402,133 @@ describe("build.yml ships the Windows desktop helper (docs/feat/desktop-control-
     expect(release).toContain("tentacle-desktop-windows-arm64.exe");
   });
 });
+
+/** The macos-helpers shape the signing checks need (docs/feat/desktop-helper-signing.md). */
+interface SigningJobs {
+  readonly jobs?: Record<
+    string,
+    {
+      readonly environment?: unknown;
+      readonly steps?: readonly {
+        readonly name?: string;
+        readonly if?: string;
+        readonly run?: string;
+        readonly env?: Record<string, string>;
+      }[];
+    }
+  >;
+}
+
+describe("build.yml signs the macOS helpers with Developer ID on a v* tag (docs/feat/desktop-helper-signing.md)", () => {
+  const buildRaw = (): string => readFileSync(BUILD_WORKFLOW, "utf8");
+  const jobs = (): SigningJobs => yaml.parse(buildRaw()) as SigningJobs;
+  const helperSteps = () => jobs().jobs?.["macos-helpers"]?.steps ?? [];
+  const TAG_IF = "startsWith(github.ref, 'refs/tags/v')";
+  const indexOf = (pred: (step: { run?: string; name?: string }) => boolean): number =>
+    helperSteps().findIndex(pred);
+
+  // Mutation: drop the `&& 'release' || ''` condition (always `release`) → a
+  // branch dispatch is refused by the environment's v*-only policy → red. Put the
+  // environment on another job → its secrets reach a job that never signs → red.
+  test("ONLY macos-helpers names the release environment, and only on a v* tag", () => {
+    expect(jobs().jobs?.["macos-helpers"]?.environment).toBe(
+      `\${{ ${TAG_IF} && 'release' || '' }}`,
+    );
+    for (const [name, job] of Object.entries(jobs().jobs ?? {})) {
+      if (name !== "macos-helpers") expect(job.environment).toBeUndefined();
+    }
+  });
+
+  // Mutation: interpolate a secret into a `run` script, or reference one outside
+  // macos-helpers' step env → red.
+  test("secrets reach only macos-helpers, only through step env, never a run script", () => {
+    for (const [name, job] of Object.entries(jobs().jobs ?? {})) {
+      for (const step of job.steps ?? []) {
+        expect(step.run ?? "").not.toContain("secrets.");
+        const fromSecret = Object.values(step.env ?? {}).filter((v) => v.includes("secrets."));
+        if (name !== "macos-helpers") expect(fromSecret).toEqual([]);
+      }
+    }
+    const secrets = [...buildRaw().matchAll(/secrets\.([A-Z0-9_]+)/g)].map((m) => m[1]);
+    expect(new Set(secrets)).toEqual(
+      new Set(["MACOS_DEVID_P12_BASE64", "MACOS_DEVID_P12_PASSWORD", "MACOS_DEVID_IDENTITY"]),
+    );
+  });
+
+  // Mutation: `echo "${P12_PASSWORD}"`, `set -x`, or drop the add-mask of the
+  // generated keychain password → red.
+  test("no secret is echoed: no tracing, no echo of a secret variable, the keychain password masked", () => {
+    const runs = helperSteps()
+      .map((step) => step.run ?? "")
+      .join("\n");
+    expect(runs).not.toMatch(/set -[a-z]*x/);
+    for (const name of ["P12_BASE64", "P12_PASSWORD", "SIGN_IDENTITY"]) {
+      expect(runs).not.toMatch(new RegExp(`(echo|printf '%s\\\\n'|cat)[^\\n|]*\\$\\{?${name}\\b`));
+    }
+    const imp = helperSteps().find((step) => (step.run ?? "").includes("security import"));
+    expect(imp?.run).toContain('echo "::add-mask::${keychain_password}"');
+    expect(imp?.run).toContain('-P "${P12_PASSWORD}"');
+  });
+
+  // Mutation: drop `if: always()` from the cleanup, or move it before the builds →
+  // a failed build leaves the private key in a keychain on the runner → red.
+  test("the certificate goes into a temporary keychain that is ALWAYS deleted, after every build", () => {
+    const importAt = indexOf((step) => (step.run ?? "").includes("security import"));
+    const cleanupAt = indexOf((step) => (step.run ?? "").includes("security delete-keychain"));
+    const imp = helperSteps()[importAt];
+    const cleanup = helperSteps()[cleanupAt];
+    expect(imp?.if).toBe(TAG_IF);
+    for (const piece of [
+      "security create-keychain",
+      "security unlock-keychain",
+      "security list-keychains -d user -s",
+      "base64 --decode",
+    ]) {
+      expect(imp?.run).toContain(piece);
+    }
+    expect(cleanup?.if).toBe("always()");
+    expect(cleanupAt).toBe(helperSteps().length - 1);
+    const lastBuild = Math.max(
+      indexOf((step) => (step.run ?? "").includes("bun run voice:build")),
+      indexOf((step) => (step.run ?? "").includes("bun run desktop:build")),
+    );
+    expect(importAt).toBeGreaterThanOrEqual(0);
+    expect(importAt).toBeLessThan(lastBuild);
+    expect(cleanupAt).toBeGreaterThan(lastBuild);
+  });
+
+  // Mutation: drop `--signed` from either build → the tag build ships ad-hoc → red.
+  test("both helpers are built --signed on a tag run and ad-hoc, said in the log, otherwise", () => {
+    for (const script of ["voice:build", "desktop:build"]) {
+      const step = helperSteps().find((s) => (s.run ?? "").includes(`bun run ${script}`));
+      expect(step?.run).toContain(`bun run ${script} --universal --signed "\${SIGN_IDENTITY}"`);
+      expect(step?.run).toContain("::notice::");
+      expect(step?.env?.SIGN_IDENTITY).toBe("${{ secrets.MACOS_DEVID_IDENTITY }}");
+      expect(step?.env?.TAG_RUN).toBe(`\${{ ${TAG_IF} }}`);
+    }
+  });
+
+  // Mutation: drop the cdhash refusal, or one asset from the loop → a tag run
+  // could ship an ad-hoc (grant-losing) helper green → red.
+  test("a tag run VERIFIES a Developer ID designated requirement on both helpers, or fails", () => {
+    const verify = helperSteps().find((step) => (step.run ?? "").includes("codesign -d -r-"));
+    expect(verify?.if).toBe(TAG_IF);
+    const run = verify?.run ?? "";
+    for (const piece of [
+      "dist/tentacle-voice-darwin",
+      "dist/tentacle-desktop-darwin",
+      "*cdhash*",
+      'identifier \\"',
+      "anchor apple generic",
+      "certificate leaf",
+      "runtime",
+      "Timestamp=",
+      "exit 1",
+    ]) {
+      expect(run).toContain(piece);
+    }
+    const desktopBuild = indexOf((step) => (step.run ?? "").includes("bun run desktop:build"));
+    const verifyAt = indexOf((step) => (step.run ?? "").includes("codesign -d -r-"));
+    expect(verifyAt).toBeGreaterThan(desktopBuild);
+  });
+});

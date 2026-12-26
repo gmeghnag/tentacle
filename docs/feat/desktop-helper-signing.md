@@ -1,0 +1,231 @@
+# feat/desktop-helper-signing — Sign the macOS helpers with Developer ID in CI
+
+> **Status:** review
+> **Branch:** `feat/desktop-helper-signing`
+> **Size:** S · **Blast:** cross-module (release pipeline) · **Suited:** strong model + fresh-context Review
+> **Changelog:** `changelog.d/desktop-helper-signing.changed.md`
+
+## Context
+
+*— claude-opus-5-5, 2026-12-26*
+
+**Owner decision (26/12, binding):** the macOS helpers ship signed with the
+owner's Developer ID so macOS keeps the TCC grants across updates, and the
+certificate lives in GitHub secrets. The orchestrator already created a GitHub
+environment `release` whose deployment policy allows ONLY tags matching `v*`,
+holding `MACOS_DEVID_P12_BASE64` (base64 `.p12`, cert + key),
+`MACOS_DEVID_P12_PASSWORD` and `MACOS_DEVID_IDENTITY` (the codesign identity
+name). The identity name and the team id are never written in tracked files.
+
+**Problem.** `build.yml` job `macos-helpers` builds both helpers ad hoc. An
+ad-hoc signature's designated requirement (DR) is `cdhash H"…"`: TCC checks a new
+build against the DR it recorded, so every release loses Screen Recording and
+Accessibility (Apple TN3127,
+<https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements>:
+«Ad hoc signed code … has a DR but it's tied to that specific version of the
+code»). With Developer ID the DR is `identifier "dev.tentacle.desktop" and anchor
+apple generic and … certificate leaf[subject.OU] = <team>`, which every future
+build satisfies. The evidence report (`.tentacle/tmp/desktop-fresh-signing/REPORT.md`,
+Q2, gitignored) records three in-place replacements of a Developer ID helper on
+the test Mac with the grants kept (also `docs/feat/desktop-whole-pc.md:366`,
+`:455`, `:2169`), and that the grant is also tied to the PATH (bundle-less
+executable).
+
+**Repro** (2026-12-26, this Mac, on `main` = `bef6c1042`):
+
+```
+$ for f in dist/tentacle-desktop dist/tentacle-voice; do codesign -d -r- $f 2>&1 | grep designated; done
+# designated => cdhash H"1ac062be92203bae65c47d5aa846f46e23749fc4"
+# designated => cdhash H"db7943ba795acdb20ad840a7c87ab838d48a4160"
+$ grep -nE "environment:|--signed|MACOS_DEVID" .github/workflows/build.yml
+186:  # signed (a Developer ID identity is the follow-up debt: `desktop:build --signed`).
+```
+
+Both helpers' DR is a code hash; the workflow has no environment, no secret, no
+`--signed`. `scripts/voice-build.ts` has no `--signed` at all.
+
+## Implementation
+
+*— claude-opus-5-5, 2026-12-26*
+
+### Load-bearing assumption
+
+**A job's `environment` may be an expression, so ONE job can name `release` on a
+`v*` tag run and no environment otherwise.** Documented: the contexts
+availability table lists `jobs.<job_id>.environment` with `github, needs,
+strategy, matrix, vars, inputs`
+(<https://docs.github.com/en/actions/reference/workflows-and-actions/contexts>,
+read 2026-12-26), and the workflow-syntax page says the environment name can be
+an expression
+(<https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax>).
+**NOT documented:** what an expression that evaluates to `''` does. The widely
+used pattern `${{ cond && 'name' || '' }}` runs the job with no environment; I
+rely on it and state it as the one unverified point (below). Why not the
+documented alternatives:
+- `environment: release` always → a `workflow_dispatch` on a branch is refused by
+  the `v*`-only policy (the policy «is matched against the `GITHUB_REF` of the
+  workflow run»,
+  <https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>)
+  — breaks the required branch-dispatch path.
+- two jobs (signed on tag, ad-hoc otherwise) → two macos-26 jobs, `release.needs`
+  on a job that is skipped on every non-tag run, and the build steps duplicated.
+If the `''` form ever misbehaved, the failure is loud and on the NON-tag path
+only (the job fails, nothing leaks); the tag path names `release` exactly. A
+nonexistent name would be auto-created («Running a workflow that references an
+environment that does not exist will create an environment with the referenced
+name»,
+<https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments>),
+so the name is pinned exactly by a test.
+
+### Preconditions
+
+- `scripts/desktop-build.ts:62-63,77-78,107-119` — `--signed <identity>` already
+  signs the picture program (`dev.tentacle.desktop.shot`) and the helper with
+  `--options runtime --timestamp`, and refuses a non-Developer-ID identity.
+- The media sidecar is skipped when `CI` is set (`scripts/desktop-sidecar.ts:33`)
+  and is not uploaded by `build.yml`: nothing to sign in CI. Locally `--signed`
+  signs it with the same identity (`desktop-sidecar.ts:83-90`).
+- `scripts/voice-build.ts` signs ad hoc only; the voice helper captures the mic
+  with `AVAudioEngine` (`native/voice-mac/Sources/TentacleVoice/Capture.swift:67,157`).
+  Under the hardened runtime the mic is off unless the
+  `com.apple.security.device.audio-input` entitlement is signed in.
+- The desktop helper already runs fine under the hardened runtime with a
+  Developer ID signature (REPORT Q2, test Mac: `flags=0x10000(runtime)`, probe
+  `ok`): it needs no entitlement.
+
+### Design
+
+`macos-helpers` (`.github/workflows/build.yml`):
+1. `environment: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || '' }}`
+   (same tag predicate the file already uses for `TENTACLE_RELEASE`).
+2. **Import** step, `if:` tag: secrets only in step `env`; refuses empty secrets;
+   decodes the p12 to `RUNNER_TEMP`; creates a keychain with a random,
+   `add-mask`ed password, unlocks it, imports with `-P "${P12_PASSWORD}"
+   -T /usr/bin/codesign`, deletes the p12, sets the partition list, prepends the
+   keychain to the user search list, and checks the identity is present
+   (`grep -q`, nothing printed).
+3. Both build steps: `TAG_RUN` + `SIGN_IDENTITY` in env; on a tag
+   `--universal --signed "${SIGN_IDENTITY}"`, else a `::notice::` saying the
+   build is ad hoc.
+4. **Verify** step, `if:` tag, both assets, both slices: `codesign -d -r-` must
+   contain no `cdhash`, an `identifier "`, `anchor apple generic`,
+   `certificate leaf`; `codesign -dv` must show the `runtime` flag and a
+   `Timestamp=`. The requirement names the team, so it is checked, never printed.
+5. **Cleanup**, the LAST step, `if: always()`: deletes the p12 and the keychain
+   (by its fixed path, so a half-done import is cleaned too).
+
+`scripts/voice-build.ts --signed <identity>`: Developer ID, identifier
+`dev.tentacle.voice`, `--options runtime --timestamp --entitlements
+native/voice-mac/TentacleVoice.entitlements` (audio-input), and the same
+Developer-ID refusal as desktop-build. The ad-hoc default is unchanged.
+
+### Files
+
+`native/voice-mac/TentacleVoice.entitlements` (new) · `scripts/voice-build.ts` ·
+`.github/workflows/build.yml` · `scripts/test/ci-workflow.test.ts` ·
+`docs/guide/configuration.md` · `changelog.d/desktop-helper-signing.changed.md`.
+
+### Failure modes
+
+- **Tag run, secrets missing/empty** (environment misnamed, secret deleted) →
+  import step fails loudly; no ad-hoc asset can be released (`release` needs the job).
+- **p12 password wrong / identity name not in the p12** → `security import` or
+  the identity check fails the job.
+- **Signing silently ad hoc / wrong cert** → `desktop-build`/`voice-build` refuse
+  a non-Developer-ID; the Verify step refuses a cdhash DR or a missing anchor.
+- **Timestamp server down** → `codesign --timestamp` fails, job fails (rerun).
+- **Any failure mid-job** → cleanup still runs (`always()`); runners are
+  ephemeral anyway.
+- **Branch dispatch** → no environment, empty secrets, import/verify skipped, ad
+  hoc with a notice: as today.
+- **Secret exposure** → secrets never interpolated into a script (only env);
+  GitHub masks them; the generated keychain password is masked. Residual: `-P`
+  puts the p12 password on the `security` argv for the instant of the import, on
+  a single-tenant ephemeral runner.
+- **Voice under hardened runtime** → mic needs the entitlement (added).
+- **User upgrade** → ad hoc → Developer ID is a new DR: grants asked once more
+  (documented in the guide + changelog). Moving the helper to another path still
+  loses them.
+
+### Tests
+
+`scripts/test/ci-workflow.test.ts`, new describe (red first, then mutation):
+environment exactly the tag expression and on no other job; secrets only in
+`macos-helpers` step env, never in a `run`, only the three names; no `set -x`, no
+echo of a secret variable, keychain password masked; keychain created/unlocked/
+in the search list on a tag, cleanup `always()` and last, after both builds; both
+builds `--signed "${SIGN_IDENTITY}"` on a tag with an ad-hoc notice otherwise;
+the Verify step gated on the tag, both assets, every DR/runtime/timestamp check,
+after the build. No core journey: a single-principal CI change (AGENTS §8 N/A).
+
+## Execution
+
+*— claude-opus-5-5, 2026-12-26*
+
+1. Repro (Context) on `main`: both DRs `cdhash`, no signing in `build.yml`.
+2. Tests written first: **6 fail / 25 pass** on the unchanged workflow (each new
+   test red on its assertion; the import error seen first was only a missing
+   `bun install` in the fresh worktree).
+3. `build.yml` `macos-helpers` rewritten per Design (the stray desktop comment
+   block in the middle of the steps moved onto the desktop build step). 31/31.
+4. `voice-build.ts --signed` + `TentacleVoice.entitlements`. **Drift:** a first
+   entitlements file with an XML comment was rejected by `codesign`
+   (`AMFIUnserializeXML: syntax error near line 5`) — the plist now carries no
+   comment (the explanation lives in `voice-build.ts`). Local check (no
+   Developer ID here, so ad hoc with the same flags): entitlement embedded
+   (`[Key] com.apple.security.device.audio-input`), `flags=0x10002(adhoc,runtime)`,
+   `Identifier=dev.tentacle.voice`, `--version` runs; `bun scripts/voice-build.ts
+   --signed -` exits 1 with the Developer-ID refusal.
+5. The Verify step's script, extracted from the YAML and run locally:
+   - on a Developer ID, hardened, timestamped universal binary on this Mac (a
+     third-party app, both slices) → passes (`exit 0`);
+   - on an ad-hoc copy → `the designated requirement is a code hash (ad-hoc)`,
+     `exit 1`.
+   **Drift:** that run showed two checks too strict — an explicit DR starts with
+   `(identifier …`, and the flags may be `(kill,…,runtime)` — so the checks are
+   now «contains `identifier "`» and a `flags=0x…(…runtime` grep.
+6. Mutation (each on a copy of `build.yml`, restored after): environment always
+   `release`; a secret in a `run`; `echo "${P12_PASSWORD}"`; no add-mask;
+   cleanup `success()`; desktop built without `--signed`; no cdhash refusal;
+   voice dropped from the Verify loop; `set -euxo` → **each 1 fail**.
+7. `docs/guide/configuration.md` desktop paragraph and the changelog fragment.
+   **Drift:** the fragment names only Screen Recording and Accessibility: the
+   voice helper does not disclaim responsibility (no `disclaim` in
+   `native/voice-mac` or `voice-spawn`), so its mic grant is attributed to the
+   terminal app, and signing it changes little for TCC today. It is signed anyway
+   (owner's instruction; it also keeps the notarization path open).
+8. Gate (2026-12-26): `bun run check` exit 0 — typecheck clean, Biome «Checked 4057 files … No fixes applied», tests **30741 pass · 29 skip · 0 fail** (the skips are the opt-in live/slow/helper tests; this task adds none).
+
+**Unverified until the first `v*` tag run** (I cannot run CI or read secrets):
+the import (p12 format, password, partition list), the `''` environment on a
+branch dispatch, the real Developer ID DR of both assets. **How the orchestrator
+verifies:**
+- branch: `gh workflow run build --ref <branch>` → `macos-helpers` green, the
+  two `::notice::` ad-hoc lines, no environment/deployment shown on the run;
+- tag: the run's `Verify the Developer ID signatures` step prints one line per
+  asset; then `gh release download vX.Y.Z -p 'tentacle-*-darwin'` and, for each,
+  `codesign -d -r- <file>` → `identifier "dev.tentacle.desktop"` /
+  `"dev.tentacle.voice"` + `anchor apple generic` + `certificate leaf`, no
+  `cdhash`; `codesign -dv` → `runtime`, `Timestamp=`, `Authority=Developer ID
+  Application`;
+- live: install that release over a granted helper in the same path → the next
+  release keeps the grants (`tentacle desktop status`).
+
+## Review
+
+*— claude-opus-5-5, 2026-12-26*
+
+Not yet reviewed in a fresh context (cross-module: the orchestrator runs it).
+
+**Notes/debt:**
+- **Notarization out of scope**: it needs the App Store Connect API key in CI;
+  `curl | sh` adds no quarantine, so Gatekeeper never checks; a browser download
+  would fail Gatekeeper until notarized (a bare Mach-O cannot be stapled; the
+  ticket is checked online). Hardened runtime + timestamp are already in place
+  for it.
+- `install.sh:122-127` still keeps a same-version helper (the ad-hoc-era rule);
+  harmless with a stable DR, can be simplified later.
+- The voice helper's mic grant belongs to the terminal (no disclaim): a stable
+  signature only matters for it if voice ever disclaims.
+- `security import -P` exposes the p12 password on argv for an instant on the
+  ephemeral runner.

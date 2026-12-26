@@ -6,8 +6,15 @@ import { dirname, join } from "node:path";
  * §7). It is a SEPARATE step from `bun run check` on purpose: the helper is a
  * Swift/SwiftPM build for macOS only, and the gate has to stay green on Linux CI.
  *
- * Usage: `bun run voice:build [--universal]` (and `bun run voice:test` for its own tests).
- * Output: `dist/tentacle-voice`, ad-hoc signed like `dist/tentacle`.
+ * Usage: `bun run voice:build [--universal] [--signed "Developer ID Application: …"]`
+ *        (and `bun run voice:test` for its own tests).
+ * Output: `dist/tentacle-voice`, ad-hoc signed like `dist/tentacle` unless `--signed`.
+ *
+ * `--signed` (the release build, docs/feat/desktop-helper-signing.md): a Developer
+ * ID signature with a STABLE identifier, the hardened runtime and a secure
+ * timestamp, so a TCC grant keyed to its designated requirement survives a
+ * rebuild. The hardened runtime turns the microphone off unless the
+ * `audio-input` entitlement is signed in, hence `TentacleVoice.entitlements`.
  */
 import { $ } from "bun";
 
@@ -24,6 +31,12 @@ if (process.platform !== "darwin") {
 // `--universal`: one arm64 + x86_64 binary — what CI ships as the release asset
 // `tentacle-voice-darwin` (docs/feat/voice-release.md). Default: this Mac's arch.
 const arch = process.argv.includes("--universal") ? ["--arch", "arm64", "--arch", "x86_64"] : [];
+const signingIndex = process.argv.indexOf("--signed");
+const signingIdentity = signingIndex >= 0 ? process.argv[signingIndex + 1] : undefined;
+if (signingIndex >= 0 && (signingIdentity === undefined || signingIdentity.startsWith("--"))) {
+  console.error("voice:build: --signed needs a Developer ID Application identity");
+  process.exit(1);
+}
 
 console.log(`voice:build: swift build -c release ${arch.join(" ")}`.trimEnd());
 await $`swift build -c release ${arch} --package-path ${pkg}`;
@@ -38,10 +51,22 @@ await mkdir(out, { recursive: true });
 const target = join(out, "tentacle-voice");
 await cp(built, target);
 
-// Ad-hoc sign, exactly as `scripts/build.ts` does for `dist/tentacle`: an
-// unsigned binary is refused by the microphone TCC prompt on Apple Silicon.
-if (process.platform === "darwin") {
+// Ad-hoc sign by default, exactly as `scripts/build.ts` does for `dist/tentacle`:
+// an unsigned binary is refused by the microphone TCC prompt on Apple Silicon.
+// `--signed` REFUSES an identity that is not a Developer ID (the desktop-build rule):
+// a grant that dies at the next rebuild is not what a release ships.
+if (signingIdentity === undefined) {
   await $`codesign --force --sign - ${target}`.quiet().nothrow();
+} else {
+  const entitlements = join(pkg, "TentacleVoice.entitlements");
+  await $`codesign --force --sign ${signingIdentity} --identifier dev.tentacle.voice --options runtime --timestamp --entitlements ${entitlements} ${target}`;
+  const details = (await $`codesign -dv --verbose=2 ${target}`.quiet().nothrow()).stderr.toString();
+  if (!details.includes("Developer ID Application")) {
+    console.error(
+      "voice:build: --signed is not a Developer ID Application identity — grants would not survive an upgrade. Use a Developer ID, or build ad-hoc (no --signed).",
+    );
+    process.exit(1);
+  }
 }
 
 const size = (await stat(target)).size;

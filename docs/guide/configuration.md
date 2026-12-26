@@ -333,10 +333,14 @@ A grant belongs to `tentacle-desktop` itself, not to the app you start `tentacle
 from: the helper re-spawns into its own permission identity, so ticking Terminal
 (or any other app) grants it nothing. Grant the helper, then restart the daemon
 (`tentacle daemon`) or start a new session — the offer is decided once per host.
-An updated CLI reinstalls a helper of a different version, which loses the grants
-(a rebuild is re-signed ad hoc, a different binary); `tentacle desktop status`
-then says to run `setup` again. A same-version reinstall keeps the file, and the
-grants, untouched.
+Release builds of the helper are signed with a stable Developer ID identity, so
+macOS keeps the grants when an updated CLI reinstalls the helper **in the same
+path** (moving it — another install directory, or between the `tentacle` folder
+and `<configDir>/desktop/bin` — still loses them). The **first** signed release
+replaces an ad-hoc helper, so it asks for the two permissions one last time;
+`tentacle desktop status` then says to run `setup` again. A helper you build
+yourself without `--signed` is ad hoc: each rebuild is a different binary and
+loses the grants.
 
 ## Editing config from the CLI
 
