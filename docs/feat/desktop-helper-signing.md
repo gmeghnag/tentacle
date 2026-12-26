@@ -349,3 +349,43 @@ Review findings 1, 2, 3, 5 closed; 4 recorded in Notes/debt (GitHub settings).
 
 Still unverified until the first `v*` run: unchanged (Execution above).
 
+
+## Review round 2
+
+*— claude-opus-5-5 (fresh context of round 1; SAME model as the executor), 2026-12-26*
+
+**VERDICT: REQUEST-CHANGES** (only finding R2-1; everything else closed).
+
+**Mutations from round 1, re-run on `dccd54336`** (each reverted; `build.yml`
+byte-identical, verified with `cmp`; clean tree): Verify only `arm64` → 1 fail ✓;
+`printf "%s\n" "$SIGN_IDENTITY"` in the import → 2 fail ✓; desktop `TAG_RUN` =
+`"never"` → 1 fail ✓; hardened-runtime grep → `true` → 1 fail ✓. Findings 1, 2, 3 and
+5 are closed. Finding 4 is recorded as GitHub-settings debt, which is acceptable.
+The Verify step now checks the exact identifier per asset and
+`Authority=Developer ID Application:`, and uses here-strings instead of
+`echo | grep -q`, which removes the SIGPIPE risk. The simulator's secrets are
+sentinels. No identity name, team id or personal detail is in the diff (grep).
+
+**Gate: RED.** `bun run check` exit 1: Biome clean (4058 files), **30743 pass ·
+29 skip · 1 fail**. A second `bun run test` failed the same way (2/2).
+
+**Findings:**
+- **R2-1 (blocking)** `scripts/test/ci-workflow.test.ts` («Verify fails a tag run on each
+  missing property…»): it fails in the parallel gate at the default **5000 ms**
+  timeout (`[5004.62ms]`, «killed 1 dangling process»). Bun kills the in-flight
+  `bash` step, so the simulator reports `failedStep: "Check voice slices, signature
+  and smoke"` for `no-timestamp` instead of Verify. Alone, the file passes 3/3 but
+  takes ~6 s for 34 tests: the five full-job simulations (each step a `bash` spawn
+  with fake tools) sit right at the limit. Fix: give the simulator tests an explicit
+  timeout sized for the parallel gate (e.g. `test(…, fn, 30_000)`), and/or simulate
+  only the steps from Import onward for the five signer modes. Then show the gate
+  green twice.
+
+**Attacks tried:** the four round-1 mutations (all red now); secret sentinels leaking
+into the output (the test checks the whole log); a branch ref getting secrets or
+running `security`/Verify (the simulator shows neither); a gate run under load
+(fails, R2-1).
+
+**Executor:** fixed exactly the findings, with red-first evidence and its own wider
+mutation set. It reported the gate green, which did not reproduce here under
+parallel load.
