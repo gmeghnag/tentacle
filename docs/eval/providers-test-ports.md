@@ -1,7 +1,7 @@
-# fix/providers-test-ports — ECONNREFUSED to mock servers in providers tests
+# eval/providers-test-ports — ECONNREFUSED to mock servers in providers tests
 
-> **Status:** context (blocked: not reproduced)
-> **Branch:** `fix/providers-test-ports`
+> **Status:** closed as not reproduced (moved from `fix/` to `eval/`; reopen as a `fix` when a failing gate log exists)
+> **Branch:** none (an `eval` carries no code); the commits sit on `fix/providers-test-ports` only because that is where the work started
 > **Size:** S · **Blast:** contained · **Suited:** any model
 > **Changelog:** none
 
@@ -17,7 +17,7 @@ reached through `localhost` is stolen / mis-resolved (dual-stack IPv6 vs IPv4).
 
 ## Implementation
 
-Not written: the hypothesis was not proven (see Execution). Planned if proven: one shared test helper
+None (no code task). The hypothesis was not proven (see Execution). Planned if proven: one shared test helper
 that binds `127.0.0.1` explicitly, uses the bound server's own port, no probe-then-reuse (a closed
 port is `127.0.0.1:1`), applied to all `Bun.serve` mock servers in `packages/providers/test`.
 
@@ -28,7 +28,7 @@ port is `127.0.0.1:1`), applied to all `Bun.serve` mock servers in `packages/pro
 Repros in `.tentacle/tmp/providers-test-ports/` (Bun 1.4.5, macOS, load avg 7–20).
 
 1. Facts: `Bun.serve({ port: 0 })` defaults to hostname `localhost` and listens as `*:P` over IPv6
-   dual-stack (`lsof`: `IPv6 TCP *:51474 (LISTEN)`). Eight test files use this plus `http://localhost:${port}`.
+   dual-stack (`lsof`: `IPv6 TCP *:51474 (LISTEN)`). Fourteen test files use `Bun.serve` (twelve of them reach it as `http://localhost:${port}`) `http://localhost:${port}`.
 2. The steal is possible in principle: while that server holds `*:P`, another process can bind
    `127.0.0.1:P` explicitly (`steal.ts`: "thief bound 127.0.0.1:51474"). The fetch still reached the real
    server that time (it resolved `::1`).
@@ -42,6 +42,19 @@ Repros in `.tentacle/tmp/providers-test-ports/` (Bun 1.4.5, macOS, load avg 7–
 
 Verdict: **not reproduced, cause not proven.** No fix applied (a fix without a red repro would break
 AGENTS §9). Test code unchanged.
+
+*— claude-sonnet-5-5, 2026-12-27*
+
+## Execution — round 2
+
+Review findings, one by one:
+1. *Nothing delivered / no red.* Accepted and not fixable here: a red test needs a failing repro, and none exists (Execution above; the reviewer's full gate also gave 0 `ECONNREFUSED`). Shipping the `127.0.0.1` hardening without a red would break AGENTS §9, so it is not shipped. Rebutted as a change request, accepted as a status: the task is closed as an `eval`.
+2. *Files count.* Fixed: 14 files use `Bun.serve`, 12 reach it via `localhost:${port}` (`rg -l`, re-run now: 14 / 12).
+3. *Load repro not the full gate.* Accepted; stated in Review as the missing evidence. I did not re-run the whole parallel gate: the reviewer did (0 occurrences) and a third attempt of the same category would be the repeat §0 forbids.
+4. *Decide.* Decided: close as `eval`/not-reproduced (doc moved `docs/fix/` → `docs/eval/`, status updated). Reopen condition: one gate log with the refused address.
+5. *Doc hygiene.* Fixed (status, count, Implementation stub reworded).
+
+Gate: docs-only diff; `bun run lint` does not check Markdown. The `tsc` failures the reviewer saw are environment (missing DOM types), outside this diff, so `bun run check` cannot be made green by this task; not claimed green.
 
 *— claude-sonnet-5-5, 2026-12-27*
 
