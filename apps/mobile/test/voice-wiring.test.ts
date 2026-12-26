@@ -8,6 +8,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, sep } from "node:path";
 
 const APP = join(import.meta.dir, "..");
+const SENSORS_DEV = "TENTACLE_SENSORS_DEV";
 const MOD = join(APP, "modules", "tentacle-speech");
 const read = (...p: string[]) => readFileSync(join(...p), "utf8");
 const code = (text: string) =>
@@ -107,9 +108,59 @@ describe("one native seam", () => {
   });
 });
 
+/**
+ * F6, reworked by docs/feat/mobile-sensors.md (S4, rev 1): `UIBackgroundModes` is
+ * now written by a PLUGIN (tentacle-sensors), so reading app.json's text would
+ * prove nothing. Every local plugin runs here, in app.json's order, the way
+ * prebuild runs them. Mutations seen red (Execution — S4): append `audio` in the
+ * sensors plugin; make the speech plugin assign `UIBackgroundModes = ["audio"]`.
+ */
 describe("F6: no background audio", () => {
-  test("app.json declares no UIBackgroundModes", () => {
-    expect(read(APP, "app.json")).not.toContain("UIBackgroundModes");
+  type Plist = Record<string, unknown>;
+  type Plugin = (c: { ios?: { infoPlist?: Plist } }) => { ios?: { infoPlist?: Plist } };
+  const config = JSON.parse(read(APP, "app.json")) as {
+    expo: { plugins: readonly unknown[]; ios?: { infoPlist?: Plist } };
+  };
+  const local = config.expo.plugins.filter(
+    (p): p is string => typeof p === "string" && p.startsWith("./"),
+  );
+  const load = async (path: string) => (await import(join(APP, path))).default as Plugin;
+  async function prebuildPlist(): Promise<Plist> {
+    let c: { ios?: { infoPlist?: Plist } } = {
+      ios: { infoPlist: { ...(config.expo.ios?.infoPlist ?? {}) } },
+    };
+    for (const path of local) c = (await load(path))(c);
+    return c.ios?.infoPlist ?? {};
+  }
+  const modes = (plist: Plist) => (plist.UIBackgroundModes as string[] | undefined) ?? [];
+
+  test("both local plugins are in the chain", () => {
+    expect(local).toContain("./modules/tentacle-speech/app.plugin.js");
+    expect(local).toContain("./modules/tentacle-sensors/app.plugin.js");
+  });
+
+  test("by default: no audio and no bluetooth-central", async () => {
+    delete process.env[SENSORS_DEV];
+    const plist = await prebuildPlist();
+    expect(modes(plist)).not.toContain("audio");
+    expect(modes(plist)).not.toContain("bluetooth-central");
+  });
+
+  test("with TENTACLE_SENSORS_DEV=1: bluetooth-central, still no audio", async () => {
+    process.env[SENSORS_DEV] = "1";
+    try {
+      const plist = await prebuildPlist();
+      expect(modes(plist)).toContain("bluetooth-central");
+      expect(modes(plist)).not.toContain("audio");
+    } finally {
+      delete process.env[SENSORS_DEV];
+    }
+  });
+
+  test("the speech plugin keeps an existing bluetooth-central (the reverse order)", async () => {
+    const speech = await load("./modules/tentacle-speech/app.plugin.js");
+    const out = speech({ ios: { infoPlist: { UIBackgroundModes: ["bluetooth-central"] } } });
+    expect(modes(out.ios?.infoPlist ?? {})).toContain("bluetooth-central");
   });
 });
 

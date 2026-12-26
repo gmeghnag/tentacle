@@ -32,11 +32,15 @@ let package = Package(
         // (docs/feat/pq-ios-awslc.md) links the macOS slice of the SAME
         // xcframework the app ships, through the `Vendor` symlink to the
         // module's gitignored `ios/vendor/`; `bun run test:swift` builds it first.
+        // The sensor module's parsers and batcher (docs/feat/mobile-sensors.md, S4):
+        // Foundation only, compiled from `modules/tentacle-sensors/ios/SensorCore`
+        // and pinned to `apps/mobile/test/fixtures/hrm-2a37-v1.json`.
+        .target(name: "SensorCore"),
         .binaryTarget(name: "TentacleAwsLc", path: "Vendor/TentacleAwsLc.xcframework"),
         .target(name: "PqCore", dependencies: ["TentacleAwsLc"]),
         .testTarget(
             name: "PushCoreTests",
-            dependencies: ["PushCore", "LACore", "ClockCore", "PqCore"],
+            dependencies: ["PushCore", "LACore", "ClockCore", "PqCore", "SensorCore"],
             path: "Tests/PushCoreTests"
         ),
     ]

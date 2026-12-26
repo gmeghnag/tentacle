@@ -173,8 +173,10 @@ export function append(
   nextSeq[key] = seq;
   const pendingGap = { ...state.pendingGap };
   // Only a queued batch can CARRY the gap: an empty append queues nothing, so
-  // the marker must stay (F3 — the gap is never lost without a trace).
+  // the marker must stay — or be SET, when the empty input itself reported the
+  // gap (F3, F-S4-15: the gap is never lost without a trace).
   if (needsGap && added.length > 0) delete pendingGap[key];
+  else if (needsGap) pendingGap[key] = true;
   return {
     state: {
       nextSeq,
