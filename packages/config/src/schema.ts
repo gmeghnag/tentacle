@@ -889,7 +889,8 @@ const settingsShape = {
       /**
        * Tokens per second (docs/feat/tui-tokens-per-second.md): `live` in the
        * spinner slot while a turn streams, `summary` as one dim line when it
-       * ends, `both`, or `off` (default: nothing is painted or computed).
+       * ends, `both` (the default, `DEFAULT_TOKEN_RATE`), or `off` (nothing is
+       * painted or computed).
        * LAPTOP-ONLY display: never carried to a pod.
        */
       tokenRate: z.enum(TOKEN_RATE_VALUES).optional(),
