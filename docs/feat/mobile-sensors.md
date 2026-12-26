@@ -1320,3 +1320,41 @@ Plan only: no code changed, so `bun run check` was not re-run (nothing to gate).
 13. During the locked run, a Mac session that asks a permission ⇒ the banner arrives (the plan's #3; it is the device half of #5).
 
 **Executor behaviour (planner):** citations are careful and almost all exact. The two core defects were found by execution, not by reading. The misses are in failure paths the plan wrote itself (#1-#3) and in a property the journey claims but does not test (#5).
+
+## Plan review — S5 round 2
+
+*— claude-opus-5-5, 2026-12-27 · fresh context, SAME model as the planner (shared blind spots possible). The code Review of this load-bearing slice should use a different model.*
+
+**VERDICT: APPROVE**
+
+Plan only, no code: no gate to re-run. Every new citation in revision 1 was checked against the tree:
+
+- `address-dial.ts:26, 147-149, 181`: TRUE;
+- `link-machine.ts:98-101`: TRUE;
+- `remote-client.ts:4760-4766`: TRUE;
+- `session-host.ts:510, 2476`: TRUE;
+- `hosted-session.ts:4404, 4439`: TRUE;
+- `outbox.ts:17-18`: TRUE;
+- `App.tsx:388-400, 877`: TRUE;
+- `link-diagnosis.ts:29, 160`: a `revoked` verdict exists.
+
+| # | Closed? | Note |
+|---|---|---|
+| 1 | YES | Local validation first. A remote refusal keeps the entry; the envelope-refusal test pins "queue length unchanged". |
+| 2 | YES | `nextPush` always takes the first entry. ECG test at the 16 KiB floor. |
+| 3 | YES | Three modes. The `memory` safety argument holds: a reload starts with no `target` ⇒ re-sequence. The `loading` re-append takes seqs after the file's, and the file's `nextSeq` covers every seq ever sent (persist-before-push). |
+| 4 | YES | The rebuttal is right: `unauthorized` is terminal and the client stops. My "redials for the whole run" claim was wrong. The signal now comes from the link. |
+| 5 | YES | Real main-link attach, suspend, and an audience check through the push-observer seam, with a mutation. |
+| 6 | YES | The sensor link has its own diagnoser; pinned in source and by a unit test. |
+| 7 | YES | Rationale corrected; owner check 11. |
+| 8–11 | YES | Stated, pinned or added to Notes. |
+
+**Nits for the executor (they do not block):**
+
+- (a) A single, locally valid batch that the daemon refuses puts the uploader in `error` until the next `linkUp`. The queue behind it then waits, and `expire` drops it loudly after 24 h. That is acceptable for a schema drift, but S6 must show `error` prominently.
+- (b) Journey step 4: the daemon sees the detach only after the socket closes. Poll with `until` and never sleep (AGENTS §9).
+- (c) The source pin "`holdWhile(` before `suspend(`" is fragile. The unit test that counts one dial is the real proof.
+
+**On-device checks for the owner:** the plan's 1–13 (*On-device checks for the owner*), on a second device or with a temporary bundle id. Nothing goes on the App Store iPhone.
+
+**Planner behaviour:** all findings closed with citations. Finding 4 was rebutted with evidence, correctly. No scope creep.
