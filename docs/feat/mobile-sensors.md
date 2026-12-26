@@ -774,3 +774,80 @@ After each revert the file is green again (bridge 27/27, plugin 11/11, wiring 12
 - the core `outbox.ts:177` red → green;
 - the device checks (raw flags byte, restoration, force-quit, revoke, iOS version), recorded with dates;
 - the mandatory fresh-context code review.
+
+## Review — S4
+
+*— claude-opus-5-5, 2026-12-26 (fresh context, code review of `68ca77201`; SAME model as the executor and the plan reviewers, so shared blind spots may survive. A different-family pass is still advisable for this load-bearing slice.)*
+
+**VERDICT: REQUEST-CHANGES.** Findings 1 and 2 must be fixed, each with a red-first test. The App Review gate, the restoration crash guard, main-queue threading, the outbox fix, the plugin merge and the build claims all hold.
+
+**Gate (re-run):** `bun run check` exit 0. Typecheck clean; `biome check` 4027 files, no fixes; tests **30653 pass · 29 skip · 0 fail** (same as Execution). `bun run test:swift`: 68 tests, 0 failures (8 `SensorCoreTests`).
+
+**Native build (re-run):**
+- `expo prebuild -p ios --no-install --clean` with `TENTACLE_SENSORS_DEV=1` gives `UIBackgroundModes = [bluetooth-central]`. Without the env, `UIBackgroundModes` does not exist. `NSBluetoothAlwaysUsageDescription` (the S4 string) is present in both.
+- Default config: `pod install` printed `Installing TentacleSensors (1.0.0)`. The Execution's `xcodebuild` (arm64 + `sim-arch.xcconfig`) gave **BUILD SUCCEEDED**, with no warning or error from `modules/tentacle-sensors/`. The built `tentacle.app/Info.plist` has no `UIBackgroundModes` and has the usage string. `ExpoModulesProvider.swift` registers the module and the subscriber.
+- `ios/` and DerivedData were deleted afterwards. Nothing was launched or installed on any device.
+
+**Mutations (each applied by the reviewer, seen red, then reverted; the tree is byte-identical, `git status` clean):**
+
+| # | Mutation | Result |
+|---|---|---|
+| M1 | `outbox.ts`: drop `else if (needsGap) pendingGap[key] = true` | F-S4-15 case red (13 pass, 1 fail) |
+| M2 | plugin assigns `[bluetooth-central]` | 2 red («keeps audio, in order», «run twice») |
+| M3 | plugin ignores the gate | 3 red (F6 default, «gate closed», «any other value») |
+| M4 | restore key passed unconditionally | «the restore key only under the bluetooth-central check» red |
+| M5 | bridge drops `gapBefore` | 3 red (incl. the all-out-of-bounds gap) |
+| M6 | speech plugin assigns `UIBackgroundModes = ["audio"]` | 3 red in F6 (incl. the reverse order) |
+| M7 | AppDelegate `guard backgroundDeclared` removed | «returns early under the same check» red |
+| M8 | one `.runOnQueue(.main)` removed | «every AsyncFunction runs on the main queue» red |
+| M9 | `Batcher` overflow without `ring.gap = true` | `testOverflowDropsTheOldest…` red |
+
+**Findings**
+
+1. **(important) Buffered samples and the relaunch gap are thrown away before the bridge is seeded.**
+   - *Mechanism.* In expo-modules-core 58.0.24, `OnStartObserving` with no event name fires on the first listener of any event (`ios/Core/Events/EventObservingDefinition.swift:59-64`). `sensor-native-expo.ts` `addListener` subscribes `state` first. Through `TentacleSensorsModule.swift:43`, the hub's `setObserving(true)` calls `flush()` at once (`SensorHub.swift:108-111`), and the main-queue timer keeps flushing after that. So the ring a restoration filled is emitted as a `batches` event before any snapshot has seeded the registry.
+   - *Effect.* For a sensor still `unpaired` in the registry, `stepBridge` counts each batch as `ignored` and drops it (`sensor-bridge.ts:255-258`). The `drain` command the seed then issues (`:173`) finds an empty ring.
+   - *Repro* (`.tentacle/tmp/mobile-sensors-s4-codereview/order.ts`, the native order replayed through the real bridge): `appends from the buffered flush: 0 ignored: 1`.
+   - *Consequence.* The samples are lost, and so is their `gapBefore`, including the gap `SensorHub.swift:79-83` marks on every new process while recording. The outbox never sees the gap, so downstream it is silent: the same class as F-S4-15. The plan's F-S4-4 path ("samples buffer natively until JS calls `drain()`") does not hold as built.
+   - *Fix* (the executor's choice): the hub does not flush until JS has taken its first snapshot (`state()`), or the bridge holds pre-seed batches and replays them after the seed. Add a test with the order `batches` → `state`.
+2. **(important) The registry's link state can desync from the hub's for good.**
+   - *Mechanism.* `emit` drops every event while JS is not observing (`SensorHub.swift:460-463`). The snapshot carries no per-sensor link state, so the seed (`sensor-bridge.ts:148-170`) has to guess it.
+   - *(a) Restoration with the peripheral still connected.* `reconnectPaired` (`:358-360`) emits neither `connecting` nor `connected`. The seed sets `connecting`, so the registry stays `connecting` while the strap streams, and every `channel` event is ignored.
+   - *(b) Cold launch with a paired sensor.* The AppDelegate subscriber creates the central before JS exists. `connect` emits `connecting` (`:371`) into the void, and the later `connected` is refused because the link is `disconnected`, not `connecting`. The registry shows `disconnected` while data flows.
+   - *Repro* (`desync.ts`): `A restored+streaming: {"kind":"connecting"} ignored 1`, and `B cold, connecting missed: {"kind":"disconnected","since":10} ignored 1`.
+   - *Consequence.* S6's live view and `sensor_read`'s link line would be wrong until the next disconnect/connect cycle.
+   - *Fix:* the snapshot reports each paired sensor's current link (`connecting` / `connected` + channels / `disconnected{since, reason}`), and the seed uses it. Or the hub re-emits the current link state when observing starts. Add a test for each of (a) and (b).
+3. **(nit) Every foreground re-runs `driver.start()` on an already connected peripheral** (`SensorHub.swift:403-405` → `:358-360`). It resets `channels`, re-emits a `channel` link for each channel, and rewrites the paired record each time. This is harmless to the registry (a set), but it is churn. Skip `start()` when the driver is already notifying.
+
+**Premise table (code vs Execution):**
+
+| Claim | Verdict |
+|---|---|
+| One `CBCentralManager(…, queue: .main, …)`, `:338` | TRUE |
+| Restore key only under `backgroundDeclared` (`:335`), read from `Bundle.main` (`:38`) | TRUE |
+| AppDelegate returns early without `bluetooth-central` (`:16`) | TRUE |
+| `ExpoAppDelegateSubscriber` exists | TRUE: a typealias of `BaseExpoAppDelegateSubscriber & …Protocol`, `ExpoAppDelegateSubscriber.swift:50` |
+| Six `AsyncFunction(…).runOnQueue(.main)`, no `Function(` | TRUE |
+| `outbox.ts:179` fix and red test `outbox.test.ts:150` | TRUE (M1) |
+| `SENSORS_SHIPPABLE = false` (`app.plugin.js:15`); `app.json:80` registers the plugin after speech | TRUE |
+| No `PolarDriver` (Q12) | TRUE: no Polar file, no "polar" outside driver files |
+| Gate counts 30653 / 29 / 0 | TRUE |
+| Native build claims | TRUE for the default config (re-run); the dev prebuild plist re-checked |
+| "samples buffer natively until JS calls `drain()`" (F-S4-4) | **FALSE as wired** (finding 1) |
+
+**Attacks tried:**
+- **App Review gate on a store build.** It holds: no `bluetooth-central` (plugin, prebuild and built `.app`), the usage string is present, the subscriber exits early, and no JS calls the port.
+- **Restoration crash guard.** It holds: there is one site for the key, guarded at run time, and `launch()` re-checks the guard.
+- **Threading.** It holds: every entry point asserts the main queue, `OnCreate`/`OnStartObserving` hop to main, and the timer and NotificationCenter observers run on main.
+- **Plugin order and P2b.** It holds both ways (M2, M6).
+- **Event order at JS start-up.** Broken: findings 1 and 2.
+- **Privacy.** No personal detail in the diff, and the fixture is synthetic.
+
+**What holds:** the slice matches the plan (revisions 1–2, Q12/Q13). The drift listed in Execution is reasonable and stated honestly. Native code decides nothing. The bridge is pure and well tested on the orders it covers. No protocol, daemon, client or TUI file changed.
+
+**How the executor behaved:** thorough and honest. Every named mutation reproduces, the counts and build claims are exact, and the unverified device part is clearly marked. The miss is the native → JS start-up ordering. The pure bridge tests replay hand-picked orders, so they cannot see it.
+
+**On-device checks for the owner** (Execution's list 1–11 stands; do NOT install on the iPhone that carries the App Store build — use a second device or a temporary bundle id). After the fixes, add:
+
+12. A memory kill while recording, then reopen the app: the buffered samples arrive, and the first batch carries `gapBefore`.
+13. A cold launch with a paired strap: the status reaches «streaming», not «connecting» or «disconnected».
