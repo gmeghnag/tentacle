@@ -1396,3 +1396,34 @@ unchanged.
   `providers/test/anthropic-provider.test.ts` / `openai-images.test.ts` (load avg ~11
   from other sessions; files untouched by this branch): 36/36 ×3 alone, and 0 fail in
   the next full run — recorded, not hidden.
+
+## Review — S2a (second reviewer, Opus 5.6)
+
+*— claude-opus-5-6 (fresh context; a different model from planner, executor and first reviewer — claude-opus-5-5 — but the SAME family), 2026-12-26. Own view formed from the old/new code before reading the earlier S2a reviews.*
+
+**VERDICT: APPROVE** — no blocking finding. The harness bench vs `main` (§Behaviour 3) is still not recorded and stays the merge gate.
+
+**Gate.** `bun run check` exit 0: typecheck + lint clean (4085 files), **30686 pass / 29 skip / 0 fail** (30715 tests, 2160 files).
+
+**Differential fuzz, old loop vs new** (the evidence the goldens cannot give). `209ceb2c8`'s `agent.ts` and HEAD's, side by side in a scratch clone, same seeded script, full ordered log compared: events, requests, hooks, trace, drains, status-line reads, asks, history after each turn. Randomised: aborts at 10 points (window probe, exact count, mid-stream, after `done`, tool, ask, both turn hooks, summary), steers and child notes at any of them, budget / server window / unknown cap, refused / `length` / leak / cut / network errors, compaction, `context_reset`, round and token caps, voice marks, tool switches, broken history, early consumer `break`. 20 000 seeds × 3 turns without early `break`: **0 differences**. With it: 168, the 3 printed all finding 1.
+
+**Findings (none blocking)**
+1. **Privacy notice marked shown before it is shown** (`agent.ts`, `toolsForRound`). The old loop added each text to `shownPrivacyNotices` right before its own `yield`; now all are marked, then yielded. A consumer that stops at the first of two DISTINCT notices never gets the second. Not reachable today: both sensor tools share one text and `HostedSession.drive` stops only at `turn_end`. It is the only behaviour difference found, and it is a health-data disclosure: make `events` lazy (`Iterable`, mark at yield) in S2b.
+2. **Restoring the original `agent-task-lane` golden (round 2) made it a microtask pin.** ONE extra `await Promise.resolve()` at round top turns it red with no semantic change. `8604b7492` was the better pin (completion order), legitimately recorded; the first review's "weakened" is not my reading. S2b moves the executor and will probably flip it: restore the gated scenario, recorded on the pre-S2b code, BEFORE the move — never re-record after.
+3. **Await parity is fitted to tests, not a product property.** `integration.test.ts:888` tolerates one extra microtask and fails at two; the golden of finding 2 is the stricter one. Parity is also only partial: `model.stream` is reached after 2 microtasks in both loops, but last drain → `turn_end` seen went 3 → 4 (the extra `yield*` layer). Harmless: no macrotask fits, and `finishTurn` hands back undrained queue rows. The S3 debt note is right in substance; its "exist only so … `:888`" should name the golden too.
+4. **Pinned nowhere in agent + kernel + daemon `integration` tests** (mutants that survive there; the 3 slow `harness-{finish,worktree,worktree-life}` files were not run on mutants): abort after `roundContext`, on a full preflight, in the final round's catch; `budgetFrom++` on the `refused` and `length` retries; the `emptyRounds` reset; `beforeFinalRound` (voice steer before the report); steers before notes at round top; a second leak's text dropped; the final plan counting the nudge, and its refusal when full; `unseen = 0` on a ladder retry; the final report not anchoring the context. The code is right on all of them (the fuzz catches each), but S2b could break them silently: add goldens on the current code first.
+5. **`runLoop` with no `runTools` hook** leaves tool calls unanswered and loops, unlimited by default (`loop.ts`, end of the round). Unreachable now (`runAgent` and tentacle always pass one); S3 should require it or fail loudly. `runAgent.result` never settling on `break` is already noted.
+
+**Mutations** (36, in scratch clones; the tree was never edited). Agent + kernel + daemon `integration` tests: 21 killed, 15 survived. Fuzz on the 15: 13 killed. The other 2: late notes flushed before the late drain (equivalent: both calls are synchronous and the push order is unchanged); final projection with the round's `caps` instead of fresh ones (the fuzz has no skills catalog, so it cannot see it; checked by reading, same as the old code).
+
+**Attacks tried / what holds**
+- Steering window: no `await` between either last drain and its `turn_end`; both hooks synchronous by type.
+- Cancel and errors: every old abort check has its counterpart; same throws, same text kept.
+- Commit order: assistant push → `history_commit` → tools, unchanged.
+- Single broker: gate construction and `runToolCalls` untouched; no `cli` / `daemon` / `client` change.
+- Goldens: the OLD loop passes HEAD's fixtures 37/37 ×3; `git diff 97557603f HEAD -- packages/agent/test` is empty; HEAD 4/4 when run concurrently.
+- Internal: `executor-min` / `inline-images` are imported only by `run.ts` and a kernel test, and not exported by `index.ts`; the package is private.
+- Acceptance 1: `git diff --diff-filter=MDR 209ceb2c8 -- packages/{agent,providers,core,daemon,cli}/test` is empty. `kernel/test/journey.test.ts` (outside that list) only turns `test.failing` into `test`, assertions unchanged.
+- Merge with today's `main`: no textual conflict.
+
+**Executor behaviour.** Faithful move, honest record. The shared blind spot was treating the goldens as the proof of identity: they leave the paths of finding 4 open.
