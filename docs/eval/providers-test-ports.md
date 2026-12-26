@@ -79,3 +79,22 @@ Attacks tried: (a) rg for explicit-port/probe-reuse in providers tests → none;
 Executor behaviour: stopped at the two-strike rule and did not ship an unproven fix — right call.
 
 *— claude-sonnet-5-5, 2026-12-27*
+
+## Review round 2
+
+**VERDICT: APPROVE** (as an `eval`: closed, not reproduced; no code)
+
+Reviewer: claude-sonnet-5-5, 2026-12-27 (same family as the executor; fresh context).
+
+Findings from round 1:
+1. No fix / no red — closed correctly: the task becomes an `eval` with a reopen condition (a failing gate log with the refused address). Shipping the unproven hardening would have broken §9. CLOSED.
+2. File count — `rg -l Bun.serve` = 14, `rg -l 'localhost:${'` = 12: matches the doc. CLOSED.
+3. Load repro not the full gate — stated as missing evidence, not re-run (two-strike rule). CLOSED.
+4. Decision — doc moved `docs/fix/` → `docs/eval/` (rename, 18+/5−), status updated. CLOSED.
+5. Doc hygiene — fixed.
+
+Nits (do not block): (a) one phrase in Execution item 1 repeats `http://localhost:${port}` twice; (b) AGENTS §10 says an `eval` doc is committed directly to `main`: these commits are on `fix/providers-test-ports`, so the orchestrator should land the doc on `main` without a code branch (and `TODO.md` has no entry to update).
+
+Gate: round-2 diff vs round 1 is a doc rename only; `bun run lint` clean. `tsc` still fails on missing DOM types in transport/cli (environment, outside this diff, as in round 1); the full test run was not repeated (no code changed; round 1: 0 `ECONNREFUSED`, `packages/providers` 365 pass / 0 fail).
+
+*— claude-sonnet-5-5, 2026-12-27*
