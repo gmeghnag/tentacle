@@ -1,0 +1,172 @@
+/**
+ * `frameTools` reaches the frame budget on every path (S0 review nit; plan
+ * review round 2 nit 2): `resolveImages` and `buildImageOptions` pass it to the
+ * selection, each provider passes its config's, the kernel's default is none,
+ * and tentacle's `@tentacle/providers` binds its desktop frame tools — on the
+ * barrel AND on the old-path shims.
+ */
+import { describe, expect, test } from "bun:test";
+import { DESKTOP_FRAME_TOOL_NAMES } from "@tentacle/core";
+import * as providers from "@tentacle/providers";
+import * as oldAnthropic from "../../providers/src/anthropic-provider.ts";
+import * as oldImages from "../../providers/src/images.ts";
+import * as oldOpenAI from "../../providers/src/openai-provider.ts";
+import * as kernel from "../src/index.ts";
+
+const FRAMES = 6;
+const KEEP = kernel.MAX_DESKTOP_FRAMES;
+
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** FRAMES `desktop_shot` calls, each answered by a tool result carrying one image. */
+async function frames(): Promise<{ request: kernel.ChatRequest; ids: string[] }> {
+  const messages: kernel.KernelMessage[] = [];
+  const bytes = new Map<string, Uint8Array>();
+  const ids: string[] = [];
+  for (let i = 0; i < FRAMES; i++) {
+    const data = new TextEncoder().encode(`frame-${i}`);
+    const id = await sha256Hex(data);
+    bytes.set(id, data);
+    ids.push(id);
+    messages.push(
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [{ id: `c${i}`, name: "desktop_shot", arguments: "{}" }],
+      },
+      {
+        role: "tool",
+        content: "shot",
+        toolCallId: `c${i}`,
+        attachments: [{ id, mimeType: "image/png", size: data.length }],
+      },
+    );
+  }
+  messages.push({ role: "user", content: "what changed?" });
+  const attachments: kernel.AttachmentSource = { read: async (ref) => bytes.get(ref.id) ?? null };
+  return { request: { messages, attachments }, ids };
+}
+
+const LIMITS = { vision: true, maxBytes: kernel.MAX_IMAGE_BYTES };
+
+describe("kernel: frameTools is passed through", () => {
+  test("resolveImages: [] (default) reads every frame, a frame tool caps them", async () => {
+    const { request } = await frames();
+    const all = await kernel.resolveImages(request, undefined, undefined, 20);
+    const capped = await kernel.resolveImages(request, undefined, undefined, 20, undefined, [
+      "desktop_shot",
+    ]);
+    expect(all.size).toBe(FRAMES);
+    expect(capped.size).toBe(KEEP);
+  });
+
+  test("buildImageOptions: [] (default) omits nothing, a frame tool omits the old frames", async () => {
+    const { request, ids } = await frames();
+    const all = await kernel.buildImageOptions(request, LIMITS, 20);
+    const capped = await kernel.buildImageOptions(request, LIMITS, 20, undefined, ["desktop_shot"]);
+    expect(all.images.size).toBe(FRAMES);
+    expect(all.desktopOmitted?.size ?? 0).toBe(0);
+    expect(capped.images.size).toBe(KEEP);
+    expect([...capped.images.keys()].sort()).toEqual(ids.slice(-KEEP).sort());
+    expect(capped.desktopOmitted?.size).toBe(FRAMES - KEEP);
+  });
+});
+
+describe("tentacle binds its desktop frame tools", () => {
+  test("barrel and old-path shim: resolveImages / buildImageOptions / selectToolImages", async () => {
+    expect(DESKTOP_FRAME_TOOL_NAMES).toContain("desktop_shot");
+    const { request } = await frames();
+    for (const mod of [providers, oldImages]) {
+      expect((await mod.resolveImages(request, undefined, undefined, 20)).size).toBe(KEEP);
+      expect((await mod.buildImageOptions(request, LIMITS, 20)).images.size).toBe(KEEP);
+      expect(mod.selectToolImages(request.messages, 20).desktopOmitted.size).toBe(FRAMES - KEEP);
+      expect(mod.selectToolImageIds(request.messages, 20).size).toBe(KEEP);
+      expect(
+        mod.selectRequestImages(request.messages, 5, 20, kernel.MAX_IMAGE_BYTES).desktopOmitted
+          .size,
+      ).toBe(FRAMES - KEEP);
+    }
+  });
+});
+
+/** The images one request body carries, counted by their base64 payloads. */
+function imagesIn(body: string): number {
+  return (body.match(/ZnJhbWUt/g) ?? []).length; // base64 of "frame-"
+}
+
+function capture(sse: string): { fetch: typeof fetch; bodies: string[] } {
+  const bodies: string[] = [];
+  const f = (async (_url: unknown, init?: RequestInit) => {
+    bodies.push(String(init?.body ?? ""));
+    return new Response(sse, { headers: { "content-type": "text/event-stream" } });
+  }) as unknown as typeof fetch;
+  return { fetch: f, bodies };
+}
+
+const OPENAI_SSE =
+  'data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+const ANTHROPIC_SSE = [
+  { type: "message_start", message: { usage: { input_tokens: 1 } } },
+  { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+  { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+  { type: "content_block_stop", index: 0 },
+  { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+  { type: "message_stop" },
+]
+  .map((e) => `data: ${JSON.stringify(e)}\n\n`)
+  .join("");
+
+type Make = (cfg: { fetch: typeof fetch; frameTools?: readonly string[] }) => kernel.ModelProvider;
+const openai =
+  (cls: typeof kernel.OpenAIProvider): Make =>
+  (cfg) =>
+    new cls({ baseURL: "http://m/v1", model: "m", images: true, ...cfg });
+const anthropic =
+  (cls: typeof kernel.AnthropicProvider): Make =>
+  (cfg) =>
+    new cls({ baseURL: "http://m/v1", model: "m", ...cfg });
+
+async function sent(make: Make, sse: string, frameTools?: readonly string[]): Promise<number> {
+  const { request } = await frames();
+  const cap = capture(sse);
+  const provider = make(
+    frameTools === undefined ? { fetch: cap.fetch } : { fetch: cap.fetch, frameTools },
+  );
+  for await (const _ of provider.stream(request)) {
+    // drain
+  }
+  return imagesIn(cap.bodies[0] ?? "");
+}
+
+describe("each provider passes its config's frameTools", () => {
+  const cases: [string, string, Make, Make, Make][] = [
+    [
+      "openai",
+      OPENAI_SSE,
+      openai(kernel.OpenAIProvider),
+      openai(providers.OpenAIProvider),
+      openai(oldOpenAI.OpenAIProvider),
+    ],
+    [
+      "anthropic",
+      ANTHROPIC_SSE,
+      anthropic(kernel.AnthropicProvider),
+      anthropic(providers.AnthropicProvider),
+      anthropic(oldAnthropic.AnthropicProvider),
+    ],
+  ];
+  for (const [name, sse, kernelMake, barrelMake, shimMake] of cases) {
+    test(`${name}: kernel default sends every frame; configured frame tools cap them`, async () => {
+      expect(await sent(kernelMake, sse)).toBe(FRAMES);
+      expect(await sent(kernelMake, sse, ["desktop_shot"])).toBe(KEEP);
+    });
+    test(`${name}: tentacle's provider (barrel and shim) caps desktop frames by default`, async () => {
+      expect(await sent(barrelMake, sse)).toBe(KEEP);
+      expect(await sent(shimMake, sse)).toBe(KEEP);
+      expect(await sent(barrelMake, sse, [])).toBe(FRAMES);
+    });
+  }
+});

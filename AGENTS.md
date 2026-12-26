@@ -89,8 +89,8 @@ style suggestions.
 
 ## 6. Repo facts (verified)
 
-- Bun workspaces monorepo, **16 packages** (`agent`, `browser`, `cli`, `client`, `config`,
-  `core`, `daemon`, `docker`, `exec`, `k8s`, `mcp`, `protocol`, `providers`, `tools`,
+- Bun workspaces monorepo, **17 packages** (`agent`, `browser`, `cli`, `client`, `config`,
+  `core`, `daemon`, `docker`, `exec`, `k8s`, `kernel`, `mcp`, `protocol`, `providers`, `tools`,
   `transport`, `tui`) + **3 apps** (`apps/mobile`, Expo / React Native, React
   19 — the TUI stays on React 18; CI installs with
   `--filter '!@tentacle/mobile'`; `apps/relay`, the mobile relay service —
