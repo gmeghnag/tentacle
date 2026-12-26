@@ -1,0 +1,1 @@
+- **`tentacle browser setup` points only to the Chrome Web Store.** It now prints four lines (`browser: ready`, the store link, `then check: tentacle browser status`); the host and extension paths moved to `tentacle browser status`, and the unpacked route is documented in the browser guide.

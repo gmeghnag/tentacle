@@ -4,12 +4,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
 import {
+  EXTENSION_MANIFEST_PATH,
+  EXTENSION_STORE_PATH,
   type ProtocolWindowInput,
   ReleaseError,
   STORE_BUILDS_PATH,
   type StoreBuild,
   bumpBunLock,
   bumpPackageJson,
+  extensionStoreGate,
+  parseExtensionStore,
   parseReleaseVersion,
   parseStoreBuilds,
   protocolWindowGate,
@@ -146,6 +150,16 @@ let gateRuns: number;
 let badgeRuns: number;
 const README = "# x\n<!-- quality-badges:start -->\nOLD\n<!-- quality-badges:end -->\n";
 
+/** The extension's manifest version + its store record, as files of the temp repo. */
+function setExtension(manifestVersion: string, store: unknown): void {
+  mkdirSync(join(repo, "apps/browser-extension"), { recursive: true });
+  writeFileSync(
+    join(repo, EXTENSION_MANIFEST_PATH),
+    JSON.stringify({ name: "x", version: manifestVersion }),
+  );
+  writeFileSync(join(repo, EXTENSION_STORE_PATH), JSON.stringify(store));
+}
+
 function git(cwd: string, ...args: string[]): string {
   const proc = Bun.spawnSync(["git", ...args], { cwd, stdout: "pipe", stderr: "pipe" });
   if (proc.exitCode !== 0) {
@@ -196,6 +210,7 @@ beforeEach(async () => {
   writeFileSync(join(repo, "packages/protocol/src/version.ts"), VERSION_TS(45, 44));
   writeFileSync(join(repo, "packages/protocol/src/compat/steps.ts"), STEPS_TS([45]));
   writeFileSync(join(repo, STORE_BUILDS_PATH), JSON.stringify(SEED_BUILDS));
+  setExtension("0.6.0", { version: "0.6.0", state: "live", date: "2026-12-26" });
   git(repo, "add", "-A");
   git(repo, "commit", "-q", "-m", "n-1 window");
   git(repo, "remote", "add", "origin", origin);
@@ -642,5 +657,76 @@ describe("N-1 release gate (T9)", () => {
     expect(protocolWindowGate({ ...window, lastTagProtocol: window.min, builds, steps })).toEqual(
       {},
     );
+  });
+});
+
+describe("the Chrome Web Store copy of the extension (docs/fix/browser-setup-output.md)", () => {
+  const rec = (version: string, state: "review" | "live" = "live") => ({
+    version,
+    state,
+    date: "2026-12-26",
+  });
+  const commit = () => {
+    git(repo, "add", "-A");
+    git(repo, "commit", "-q", "-m", "extension");
+  };
+
+  test("gate: same version passes; live is silent, review warns", () => {
+    expect(extensionStoreGate({ manifestVersion: "0.6.0", store: rec("0.6.0") })).toEqual({
+      warnings: [],
+    });
+    const w = extensionStoreGate({ manifestVersion: "0.6.0", store: rec("0.6.0", "review") });
+    expect(w.warnings).toHaveLength(1);
+    expect(w.warnings[0]).toContain("still in review");
+  });
+
+  test("gate: a different version REFUSES, naming the zip to upload", () => {
+    expect(() => extensionStoreGate({ manifestVersion: "0.7.0", store: rec("0.6.0") })).toThrow(
+      "upload dist/tentacle-browser-extension-0.7.0.zip",
+    );
+  });
+
+  test("parse: strict (unknown key, state, version, date)", () => {
+    expect(parseExtensionStore(JSON.stringify(rec("0.6.0", "review"))).state).toBe("review");
+    expect(() => parseExtensionStore(JSON.stringify({ ...rec("0.6.0"), x: 1 }))).toThrow(
+      "unknown key",
+    );
+    expect(() =>
+      parseExtensionStore(JSON.stringify({ ...rec("0.6.0"), state: "removed" })),
+    ).toThrow("state");
+    expect(() => parseExtensionStore(JSON.stringify({ ...rec("0.6") }))).toThrow("x.y.z");
+    expect(() => parseExtensionStore(JSON.stringify({ ...rec("0.6.0"), date: "26/12" }))).toThrow(
+      "date",
+    );
+    expect(() => parseExtensionStore("nope")).toThrow("not JSON");
+  });
+
+  test("runRelease REFUSES when the manifest is ahead of the recorded upload: nothing runs, nothing written", async () => {
+    setExtension("0.7.0", rec("0.6.0"));
+    commit();
+    const before = head();
+    expect(await runRelease(["0.1.0"], deps())).toBe(1);
+    expect(out.join("")).toContain("upload dist/tentacle-browser-extension-0.7.0.zip");
+    expect(gateRuns).toBe(0);
+    expect(head()).toBe(before);
+  });
+
+  test("runRelease WARNS (does not refuse) while the upload is in review", async () => {
+    setExtension("0.6.0", rec("0.6.0", "review"));
+    commit();
+    expect(await runRelease(["0.1.0"], deps())).toBe(0);
+    expect(out.join("")).toContain("still in review");
+  });
+
+  test("runRelease passes silently when the recorded upload is live and current", async () => {
+    expect(await runRelease(["0.1.0"], deps())).toBe(0);
+    expect(out.join("")).not.toContain("in review");
+  });
+
+  test("the tracked record matches the real manifest (seed: 0.6.0, review)", () => {
+    const root = join(import.meta.dir, "..", "..");
+    const store = parseExtensionStore(readFileSync(join(root, EXTENSION_STORE_PATH), "utf8"));
+    const manifest = JSON.parse(readFileSync(join(root, EXTENSION_MANIFEST_PATH), "utf8"));
+    expect(store.version).toBe(manifest.version);
   });
 });

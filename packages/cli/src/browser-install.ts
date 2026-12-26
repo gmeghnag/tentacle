@@ -16,7 +16,12 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import { BROWSER_HOST_NAME, BROWSER_HOST_SUBCOMMAND, browserExtensionIds } from "@tentacle/browser";
+import {
+  BROWSER_EXTENSION_STORE_ID,
+  BROWSER_HOST_NAME,
+  BROWSER_HOST_SUBCOMMAND,
+  browserExtensionIds,
+} from "@tentacle/browser";
 import { EXTENSION_ASSETS } from "./browser-extension-assets.ts";
 import { browserDir, probeHub } from "./browser-host.ts";
 import {
@@ -307,23 +312,14 @@ export function installBrowser(env: BrowserInstallEnv): string[] {
   mkdirSync(browserDir(env.configDir), { recursive: true, mode: 0o700 });
   writeFileSync(wrapper, script);
   if (!win) chmodSync(wrapper, 0o755);
-  const out = [`host wrapper: ${wrapper}`];
-  // macOS has one browser and keeps its old output; Linux and Windows name each one.
-  const named = platform !== "darwin";
   const written = new Set<string>();
   const registry = win ? registryOf(env) : undefined;
   for (const t of targets) {
-    if (!t.present) {
-      out.push(`${t.name}: not found (no ${t.dir}) — skipped`);
-      continue;
-    }
+    if (!t.present) continue;
     if (!written.has(t.manifest)) {
       mkdirSync(join(t.manifest, ".."), { recursive: true });
       writeFileSync(t.manifest, manifestJson(wrapper, ids));
       written.add(t.manifest);
-      out.push(
-        named && !win ? `host manifest (${t.name}): ${t.manifest}` : `host manifest: ${t.manifest}`,
-      );
     }
     if (registry !== undefined && t.registryKey !== undefined) {
       const r = registry.run(regAddArgs(t.registryKey, t.manifest));
@@ -332,14 +328,7 @@ export function installBrowser(env: BrowserInstallEnv): string[] {
           `could not register ${t.name} (${t.registryKey}): ${(r.stderr ?? r.stdout).trim() || `reg exited ${r.code}`}`,
         );
       }
-      out.push(`registry (${t.name}): ${t.registryKey}`);
     }
-  }
-  // No background launch off macOS (browser-link.ts): say it, don't imply it.
-  if (win) {
-    out.push("on Windows tentacle does not start the browser: start Chrome by hand");
-  } else if (named) {
-    out.push("on Linux tentacle does not start the browser: start your browser by hand");
   }
   const assets = env.extensionAssets ?? EXTENSION_ASSETS;
   const dest = extensionDir(env.configDir);
@@ -349,23 +338,23 @@ export function installBrowser(env: BrowserInstallEnv): string[] {
     mkdirSync(join(file, ".."), { recursive: true });
     writeFileSync(file, content);
   }
-  out.push(
-    `extension: ${dest}`,
-    "next: chrome://extensions → Developer mode → Load unpacked → choose that folder",
-    // The id is pinned by the manifest's key: a copy loaded from another
-    // folder is the SAME extension, and keeps working with this host.
-    "(already loaded from another folder? it keeps working: same key, same id)",
-  );
-  const store = ids[1];
-  if (store !== undefined) {
-    // Two copies (unpacked + store) are two extensions: both dial the host and
-    // only one holds the hub, so the other's popup says «not linked».
-    out.push(
-      `or install it from the Chrome Web Store: https://chromewebstore.google.com/detail/${store}`,
-      "(keep only one of the two copies enabled)",
-    );
-  }
-  return out;
+  return setupLines();
+}
+
+/**
+ * What a fresh `setup` prints (owner 2026-12-26): the store is the ONLY route
+ * advertised. The wrapper/manifest/registry/folder paths are in `status`
+ * (`browserPathLines`); the unpacked folder is still written, never advertised.
+ */
+function setupLines(): string[] {
+  return ["browser: ready", ...installNextLines(), "then check: tentacle browser status"];
+}
+
+function installNextLines(): string[] {
+  return [
+    "next: install the extension from the Chrome Web Store:",
+    `  https://chromewebstore.google.com/detail/${BROWSER_EXTENSION_STORE_ID}`,
+  ];
 }
 
 /** Delete one entry of `browserRemovePaths`: a registry pseudo-path via `reg delete`, else a file. */
@@ -501,7 +490,38 @@ export function chromeManaged(
   return existsSync(env.managedPolicyPath ?? MANAGED_POLICY);
 }
 
+/**
+ * The files `setup` wrote, for `status` (setup no longer prints them): the host
+ * wrapper, each PRESENT browser's manifest (named off macOS), Windows' registry
+ * keys, and the unpacked extension folder (a developer's / offline route).
+ */
+export function browserPathLines(env: BrowserInstallEnv): string[] {
+  const platform = env.platform ?? process.platform;
+  const targets = browserTargets(env).filter((t) => t.present);
+  const lines = [`host wrapper: ${wrapperPath(env.configDir, platform)}`];
+  const seen = new Set<string>();
+  for (const t of targets) {
+    if (seen.has(t.manifest)) continue;
+    seen.add(t.manifest);
+    lines.push(
+      platform === "linux"
+        ? `host manifest (${t.name}): ${t.manifest}`
+        : `host manifest: ${t.manifest}`,
+    );
+  }
+  for (const t of targets) {
+    if (t.registryKey !== undefined) lines.push(`registry (${t.name}): ${t.registryKey}`);
+  }
+  lines.push(`extension (unpacked): ${extensionDir(env.configDir)}`);
+  return lines;
+}
+
+/** `status`: the state lines, then the paths. */
 export async function statusBrowser(env: BrowserInstallEnv): Promise<string[]> {
+  return [...(await browserStateLines(env)), ...browserPathLines(env)];
+}
+
+async function browserStateLines(env: BrowserInstallEnv): Promise<string[]> {
   const platform = env.platform ?? process.platform;
   const lines: string[] = [];
   const targets = browserTargets(env);
@@ -571,7 +591,14 @@ export async function browserCommand(
       // Idempotent: the host is current AND the extension files match this build.
       if (browserHostState(env) === "installed" && extensionCurrent(env)) {
         io.out("browser: already set up\n");
-        for (const l of await statusBrowser(env)) io.out(`${l}\n`);
+        const state = await browserStateLines(env);
+        for (const l of state) io.out(`${l}\n`);
+        // Not linked yet: the extension is still to install — the same pointer as a fresh setup.
+        if (state.some((l) => l.startsWith("chrome link: not running"))) {
+          for (const l of [...installNextLines(), "then check: tentacle browser status"]) {
+            io.out(`${l}\n`);
+          }
+        }
         return 0;
       }
       for (const l of installBrowser(env)) io.out(`${l}\n`);
