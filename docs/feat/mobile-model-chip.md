@@ -206,3 +206,30 @@ Red before green (§9): the new tests are written first against the missing modu
 **Attacks tried.** (a) Store-map completeness → covered by the key-enumerating test. (b) No-remount rule vs the cluster wrapper → holds (the wrapper only restyles). (c) Mockup fidelity (frames 1–4: rest, long name with `Mess…` truncation, open shape, locked + toast) → matches except the secondary word (owner gate). (d) Width arithmetic at 402 pt → fine for the rest row, broken with Send now (N1). (e) §7/protocol/persistence → untouched; `contained` stands.
 
 **Planner behaviour.** Accepted every finding after re-verifying against the code, and rebutted one sub-point with evidence (the mockup), correctly.
+
+## Review
+
+*— claude-sonnet-5-5, 2026-12-27 (fresh context; same model family as the executor, so shared blind spots are possible. Static + gate + mutation; screenshots read from the M1 QA set, no build or simulator run here per the owner rule)*
+
+**VERDICT: APPROVE** (two nits, neither blocks; live use on the phone still pending, so the task stays in `execution`)
+
+**Gate.** `bun run check` on this branch: typecheck (root, mobile, relay, apps-host, web, scene3d-viewer) and lint clean; 30947 pass, 29 skip, 0 fail, 30976 tests / 2177 files, exit 0.
+
+**Mutation (apps/mobile/src/model-chip.ts, each reverted, tree clean after):**
+- `chipPress` always `open-models` → `model-chip.test.ts` 1 fail.
+- compact max width 0.45 → 0.9 → 2 fail.
+- `locked = false` in `modelChipView` → `model-chip` + `session-screen-model` tests 2 fail.
+
+**Screenshots vs `variante-A.png`** (402 pt, M1 sim): `light-rest` pill is filled in the «+» tint, same 32 pt height and radius, no chevron or lock, hint after it (frame 1); the header is title + folder only. `light-long` truncates the name with «…» (`qwen3.8-27b-nv…`) and keeps the dimmed `high`; the input still shows «Message tentacle» (frame 2). `light-locked-toast` shows the dimmed pill, the toast «Model is set by this session» above the composer and no sheet (frame 4). Gaps: the mic is absent (the harness has no voice, existing behaviour); the mockup's «high» is an effort word, the pill shows the id's `:tag` (owner-approved gap, see Design). I did not open the draft shots (frame 3) in detail.
+
+**Locked never opens an empty modal.** `SessionScreen.tsx:1465-1470` opens the Commands sheet only when `modelChip.locked` is false; a locked tap only calls `controller.tapModelChip()` (toast). Controller test pins no `modelSheet` and the announce spy.
+
+**No protocol change.** `git diff --name-only main...HEAD` touches no `packages/*` and no `protocol.d/`; only `apps/mobile`, `tools/mockup-kit`, docs, changelog.
+
+**Findings (nits).**
+1. Plan-review N1 is not handled: `modelChipMaxWidth` (`model-chip.ts`) takes only the window width and shape, not the «Send now» / send slot of the compact row. A long name plus Send now at 402 pt may squeeze the input below 80 pt; no screenshot covers it. Verify on the M1 with a long model and a running turn, or cap the width when a trailing cluster is present.
+2. Plan-review N2 (first-frame jump before `onLayout`) is not evidenced by a screenshot taken right after open; `Composer.tsx:321` measures the cluster, no hidden-until-measured is visible in the diff.
+
+**Attacks tried.** (a) Mutation of the three branches above: all caught. (b) Locked path in the screen wrapper, not only the controller: holds (above). (c) Protocol/persistence/§7 scan: nothing touched. (d) Hub's `headerModel` consumer: kept, store entry now `["hub"]`, gate green. (e) N1 width squeeze: not disproved, left as nit.
+
+**Executor behaviour.** Honest about the drift (picker lives inside the Commands sheet; the first M1 flow run failed and was fixed), about the throwaway variant used for the locked/long shots, and about what was not captured (AX5, wide device, sheet from the pill). Did not claim live use.
