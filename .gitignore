@@ -3,6 +3,8 @@ node_modules
 
 # Build output
 dist/
+# The published devkit's build (`bun run devkit:build`, docs/feat/tentacle-devkit.md S3b).
+packages/kernel/.publish/
 # SwiftPM's build products (the voice and desktop helpers; `bun run <x>:build`).
 native/voice-mac/.build/
 native/desktop-mac/.build/
