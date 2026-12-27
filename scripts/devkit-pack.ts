@@ -15,8 +15,8 @@ import { resolve } from "node:path";
 import { KERNEL, OUT, build, readPublishJson } from "./devkit-build.ts";
 
 const LIST = resolve(KERNEL, "pack-files.txt");
-/** Measured 2026-12-27: 337 699 B (S3b Execution) + 25%. Raise it deliberately, never silently. */
-export const MAX_UNPACKED_BYTES = 422_000;
+/** Measured 2026-12-27: 264 960 B (S3 round 2, JS without comments) + 25%. Raise it deliberately, never silently. */
+export const MAX_UNPACKED_BYTES = 331_000;
 
 interface PackResult {
   readonly name: string;

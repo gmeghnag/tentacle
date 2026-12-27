@@ -134,12 +134,21 @@ export function build(options: { readonly placeholder?: boolean } = {}): Record<
     if ("dependencies" in manifest) {
       throw new Error("the devkit has no dependencies");
     }
-    run(resolve(ROOT, "node_modules/.bin/tsc"), ["-p", resolve(KERNEL, "tsconfig.build.json")]);
+    // Two passes: JS without comments (tentacle's internal notes are not shipped),
+    // then the declarations alone, keeping their JSDoc for the consumer's editor.
+    const tsc = resolve(ROOT, "node_modules/.bin/tsc");
+    const config = resolve(KERNEL, "tsconfig.build.json");
+    run(tsc, ["-p", config, "--removeComments", "--declaration", "false"]);
+    run(tsc, ["-p", config, "--emitDeclarationOnly"]);
     // `rewriteRelativeImportExtensions` rewrites JS only: no `.ts` specifier may be left in it.
     for (const file of jsFiles(resolve(OUT, "dist"))) {
       const text = readFileSync(file, "utf8");
       if (/(?:from|import)\s*\(?\s*["'][^"']+\.ts["']/.test(text)) {
         throw new Error(`${file}: a .ts specifier survived the build`);
+      }
+      // tentacle's internal comments (design-doc and test citations) are not shipped in JS.
+      if (/docs\/(?:feat|fix|eval)\//.test(text)) {
+        throw new Error(`${file}: an internal docs/ reference survived the build`);
       }
     }
     cpSync(resolve(KERNEL, "README.md"), resolve(OUT, "README.md"));

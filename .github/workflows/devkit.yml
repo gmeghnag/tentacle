@@ -15,12 +15,20 @@ on:
       - "scripts/devkit-*"
       - ".github/workflows/devkit.yml"
       - "bun.lock"
+      - "package.json"
+      - "tsconfig.json"
+      - "LICENSE"
+      - "NOTICE"
   pull_request:
     paths:
       - "packages/kernel/**"
       - "scripts/devkit-*"
       - ".github/workflows/devkit.yml"
       - "bun.lock"
+      - "package.json"
+      - "tsconfig.json"
+      - "LICENSE"
+      - "NOTICE"
 
 permissions:
   contents: read

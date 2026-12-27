@@ -38,6 +38,13 @@ interface Workflow {
 /** `Bun.YAML` is on the runtime but not in the pinned `@types/bun` (as in ci-workflow.test.ts). */
 const yaml = (Bun as unknown as { YAML: { parse(text: string): unknown } }).YAML;
 
+/** The publish job's version assert, verbatim (npm ≥ 11.5.1, Node ≥ 22.14.0; asserted, never upgraded). */
+const PUBLISH_VERSION_ASSERT = [
+  "node --version",
+  "npm --version",
+  `node -e 'const [a,b,c]=process.argv[1].split(".").map(Number);const [x,y]=process.versions.node.split(".").map(Number);if(a<11||(a===11&&(b<5||(b===5&&c<1)))||x<22||(x===22&&y<14)){console.error("npm/node too old");process.exit(1)}' "$(npm --version)"`,
+].join("\n");
+
 const load = (path: string): { text: string; wf: Workflow } => {
   const text = existsSync(path) ? readFileSync(path, "utf8") : "";
   return { text, wf: (text === "" ? {} : yaml.parse(text)) as Workflow };
@@ -74,23 +81,28 @@ describe("devkit-release.yml", () => {
     expect(jobs.publish?.permissions).toEqual({ "id-token": "write" });
   });
 
-  test("publish: environment npm, no checkout, no bun, only the sha check and npm publish --ignore-scripts", () => {
+  test("publish: environment npm; its steps are EXACTLY setup-node → version assert → download → sha check → publish", () => {
     const publish = jobs.publish;
     const env = publish?.environment;
     expect(typeof env === "string" ? env : env?.name).toBe("npm");
-    const steps = publish?.steps ?? [];
-    expect(steps.some((s) => s.uses?.startsWith("actions/checkout"))).toBe(false);
-    expect(steps.some((s) => /\bbun\b/.test(`${s.uses ?? ""} ${s.run ?? ""}`))).toBe(false);
-    const uses = steps.flatMap((s) => (s.uses ? [s.uses.split("@")[0]] : []));
-    expect(uses.sort()).toEqual(["actions/download-artifact", "actions/setup-node"]);
-    const runs = steps.flatMap((s) => (s.run ? [s.run.trim()] : []));
-    expect(runs.some((r) => r.includes("sha256sum -c"))).toBe(true);
-    const publishes = runs.filter((r) => r.includes("npm publish"));
-    expect(publishes).toHaveLength(1);
-    expect(publishes[0]).toContain("--ignore-scripts");
-    for (const r of runs) {
-      // The only commands: a version assert, the sha check, the publish.
-      expect(/sha256sum -c|npm publish|npm --version|node --version/.test(r)).toBe(true);
+    // Whole-step allowlist, in order: the only job holding `id-token: write`
+    // runs nothing else (a substring match let `curl … | sh; npm --version` in —
+    // Review — S3 finding 1). The sha check precedes the one publish.
+    const steps = (publish?.steps ?? []).map((st) =>
+      st.uses !== undefined ? `uses ${st.uses.split("@")[0]}` : `run ${(st.run ?? "").trim()}`,
+    );
+    expect(steps).toEqual([
+      "uses actions/setup-node",
+      `run ${PUBLISH_VERSION_ASSERT}`,
+      "uses actions/download-artifact",
+      'run echo "$SHA256  $TARBALL" | sha256sum -c',
+      'run npm publish "./$TARBALL" --access public --ignore-scripts',
+    ]);
+    // Every value a step reads comes from `build`'s outputs or the pinned env, never a secret.
+    for (const st of publish?.steps ?? []) {
+      for (const value of Object.values(st.env ?? {})) {
+        expect(value).toMatch(/^\$\{\{ needs\.build\.outputs\.(sha256|tarball) \}\}$/);
+      }
     }
   });
 
@@ -135,6 +147,22 @@ describe("devkit.yml (consumer CI)", () => {
     expect(text.includes("secrets.")).toBe(false);
     expect(text.includes("id-token")).toBe(false);
     expect(/\b[A-Z_]*_TOKEN\b/.test(text)).toBe(false);
+  });
+
+  test("its path filter covers everything that shapes the package (Review — S3 nit 3)", () => {
+    const on = wf.on as Record<string, { paths?: readonly string[] }>;
+    const want = [
+      ".github/workflows/devkit.yml",
+      "LICENSE",
+      "NOTICE",
+      "bun.lock",
+      "package.json",
+      "packages/kernel/**",
+      "scripts/devkit-*",
+      "tsconfig.json",
+    ];
+    expect([...(on.push?.paths ?? [])].sort()).toEqual(want);
+    expect([...(on.pull_request?.paths ?? [])].sort()).toEqual(want);
   });
 
   test("the consumer matrix covers Node 20/22/24, Bun and workerd", () => {

@@ -243,9 +243,13 @@ class RunQueue<T> {
       return;
     }
     this.closed = true;
-    this.failure = { error };
     this.waiters.length = 0;
-    for (const failer of this.failers.splice(0)) {
+    const failers = this.failers.splice(0);
+    if (failers.length === 0) {
+      // Nobody is waiting: the next read throws it (once).
+      this.failure = { error };
+    }
+    for (const failer of failers) {
       failer(error);
     }
   }

@@ -151,6 +151,8 @@ never a crash. An unknown tool name is one too.
 `approve(call)` decides each call before it runs: `true` runs it; `false` or
 `{ deny: "reason" }` answers it as an error result without running it; a
 throw fails the run (the call never runs). Without `approve`, every call runs.
+`approve` gets no signal: one that never settles keeps the run (and
+`run.result`) waiting even after a cancel or a `break` — give it its own timeout.
 
 ### Zod
 

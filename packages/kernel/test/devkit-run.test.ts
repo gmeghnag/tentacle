@@ -294,3 +294,18 @@ describe("runAgent — misuse and runtimes", () => {
     expect(stopOf("max_token_budget")).toBe("max_rounds");
   });
 });
+
+describe("runAgent — an error reaches the reader once (Review — S3 nit 2)", () => {
+  test("a reader waiting when the run fails gets the error once, then done", async () => {
+    const failing = (async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return new Response("bad request", { status: 400 });
+    }) as unknown as typeof fetch;
+    const run = runAgent({ model: anthropic(failing), messages: ask });
+    const it = run[Symbol.asyncIterator]();
+    // Pending BEFORE the failure lands: the error goes to this waiting reader.
+    await expect(within(2000, it.next())).rejects.toThrow("status 400");
+    expect(await within(2000, it.next())).toEqual({ done: true, value: undefined });
+    await expect(run.result).rejects.toThrow("status 400");
+  });
+});
