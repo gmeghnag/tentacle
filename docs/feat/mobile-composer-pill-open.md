@@ -119,6 +119,32 @@ Red first (§9): written against the missing functions/fields, shown failing on 
 
 *— (not started)*
 
+## Plan review
+
+*— claude-sonnet-5-5, 2026-12-28 (same model family as the planner, fresh context: shared blind spots possible). Static review + arithmetic only: the branch holds the plan, no code, so no M1 build was run (nothing of the feature exists to shoot; the 390-pt-class sim on the M1 is iPhone 17e `D1ABFD2A-…`, unused). Nothing started, nothing to clean.*
+
+**VERDICT: REQUEST-CHANGES** (small, plan-level; the design itself holds)
+
+1. **Reducer hole: a focus during a pending blur.** `composer-focus.ts` spec has `focus → focused: true` but does not clear `blurPending`. Sequence blur(pending) → refocus (`focusKey` effect, `Composer.tsx:233-237`) → `pressOut` → the stale blur unfocuses a focused field. Spec: `focus` clears `blurPending`; add the test.
+2. **Stuck `pressing`.** If the pill unmounts mid-press (`modelChip.visible` flips on a momentary empty model, `model-chip.ts` `visible: id !== ""`) `pressOut` never fires; `pressing` stays true and every later blur is deferred forever (composer stuck open). Spec: reset `pressing` on `focus`/on the pill's unmount, with a test.
+3. **Deferred collapse loses its animation.** `onBlur` calls `shapeChange()` (`Composer.tsx:312`) while the shape is held; the real collapse happens at `pressOut`. Say where `animateNextLayout` fires for the deferred case.
+4. **The N1 test is circular as written** («pill + occupants ≤ rowWidth» built from the function's own constants). Pin independent literals (e.g. 390, Send now+mic+slot → 108) so a wrong occupant constant fails.
+5. **`rows: 1 | 2` is dead:** `Composer.tsx` already branches on `shape`. Drop it (AGENTS §7 ceremony), or name its consumer.
+6. **Stale citations:** `composer-shape.ts:73-82` is `:67-76`; `Composer.tsx:300` marginLeft is `:292`, cluster `:318-350`; `~430/~410/~455` are `:488/:514/:497`; `:240-244` is `:237-242`. Fix them.
+7. **Unproven premise, correctly flagged:** `onPressOut` runs before `onPress` in Pressability (deactivate, then press); safe only through React batching. Keep the M1 check as blocking, and note the likelier truth: a Pressable touch does not blur a TextInput on iOS, so the race may never occur and only the sheet's own blur matters (after `onPress`).
+
+**Premise table** (Composer.tsx): `clusterWidth`/`chipExtra` `:257-259` TRUE; `setFocus` keyed `:242` TRUE; `onLayout` `:321` TRUE; `modelChipMaxWidth` call `:345` TRUE; `model-chip.ts:67` TRUE; row padding 24+12+2+4 = 42 TRUE (`styles.bar/field/body`); `composerShape` rule `:67` TRUE (cited lines wrong); input first child TRUE (`:283-286`); `rg showPill` empty TRUE; e2e flows pinning the pill: only `55b` (`rg composer-model-chip e2e`) TRUE; `e2e-flows.test.ts` does not mention it.
+
+**Fidelity to variant C:** matches (`variante-C.png`: rest = `+`·placeholder·mic, no pill; «Send now» compact hides the hint; open = text, then `+`·pill·spacer·mic·↑). NOT in the mockup: open + Send now + long name (the 108 pt pill, N1) — an extrapolation. Send now ≈ 13+4+~48+20 ≈ 85 pt vs the budgeted 96: conservative by ~11 pt, to be corrected on the M1 as the plan says.
+
+**Nits really fixed:** N2 yes by construction (nothing measured; compact `marginLeft` constant 38). N1 yes in compact (no pill) and in open (own input row + budget, gap count: cluster's internal 4 + 4 top-level gaps = 20, matches the plan's number).
+
+**Tests that can fail:** shape/focus/budget tests are red-first-able (missing fields/functions); `composer-focus` mutation (ignore `pressing`) is sound. The e2e is red on the old build at the first `assertNotVisible` but runs only on the M1.
+
+**Attacks tried:** (a) focus-then-refocus race → finding 1; (b) unmount mid-press → 2; (c) `focusOnMount`/`focus` prop default false, so no pill at rest by autofocus — nothing found; (d) other flows depending on a rest pill → none; (e) open row wrapping with spacer `flex:1`, basis 0 → holds; (f) locked/no-model paths → consistent with `showPill` rule.
+
+**Executor/planner behaviour:** plan verified against code, honest about unproven items; citations were not re-checked after edits.
+
 ## Review
 
 *— (not started)*
