@@ -3173,3 +3173,27 @@ Owner request 2026-12-27 (before the first publish; façade only, additive): exp
 **Attacks tried:** a zero value (finding 1); NaN/Infinity (refused; nit 2); an internal type leaking through `RunOptions` (none); an unsupported Anthropic key from a JS caller (refused); a loop/executor change hidden in the diff (none). The tree was clean after every mutation.
 
 **Executor behaviour:** scoped, additive, honest about what was not verified. The test suite skipped the zero boundary.
+
+## Execution — S3 sampling options round 2
+
+*— claude-opus-5-5, 2026-12-27*
+
+The code was right in every finding: all four are test or doc gaps. So "red first" means each new test is shown **red under the reviewer's mutant** (on the unmutated code it is green, as it must be). Mutation script and output: `.tentacle/tmp/tentacle-devkit-s3r2/mut-sampling2.{py,txt}`. Every mutant was reverted; the tree was clean after each.
+
+| # | Fix (`packages/kernel/test/sampling.test.ts`) | Mutant → result |
+|---|---|---|
+| 1 | `describe("zero is a value")`. On both providers: a per-call `temperature: 0` over the factory's 0.7, and a factory `topK: 0` (plus `presencePenalty: 0`; and a per-call `frequencyPenalty: 0` on OpenAI) appear in the body. | R1 `samplingOf` `value === undefined` → `!value`: **3 fail** (both zero cases, plus NaN, because `!NaN` skips it). |
+| 2 | The non-finite case is now one test per value (`"40"`, `NaN`, `Infinity`, `-Infinity`), from both `runAgent` and `createOpenAICompatible`, with no request sent. | R2 drop `Number.isFinite`: **3 fail** (NaN, ±Infinity). |
+| 3 | `describe("every round")`, on both providers: a tool round, then the answer round, using the journey fixture's two rounds and its `get_order` tool. Both bodies carry the call's values and the factory's. | R3 merge only on the first `stream`: **2 fail**. |
+| 4 | README «Sampling»: some recent Claude models refuse `temperature` and `topP` together. That 400 names `top_p`, so the kernel's existing rule retries without `top_p` and only `temperature` applies; the README says to set one of the two. A line «a zero is a value» was added too. | Checked by experiment, not only stated: `.tentacle/tmp/tentacle-devkit-s3r2/both.ts`. A fake Anthropic answers 400 «`temperature` and `top_p` cannot both be specified» when both are present → the run ends `end_turn`; body 1 had `{temperature: 0.2, top_p: 0.9}`, body 2 `{temperature: 0.2}`. |
+
+**One mutant stays green, as the reviewer predicted:** R1b, `withSampling` `merged[key] === undefined` → `!merged[key]`, gives 20/20. The façade's loop never puts a sampling field on a request, so the wrapper always fills it: "fill if unset" and "always set" cannot be told apart through the public API. The `=== undefined` guard stays as the honest contract. No test can pin it from the boundary.
+
+**Evidence**
+- `sampling.test.ts`: 20 pass.
+- `devkit:pack OK — 74 files, 272140 B unpacked (cap 331000)`.
+- First `bun run check`: rc 1, with 4 fails in `packages/agent/test/history-validity-e2e.test.ts`. All four were `ECONNREFUSED` to that test's own localhost fake server under parallel load. That file is outside this diff, and it passes 4/4 alone.
+- Re-run `bun run check`: **rc 0 — 30999 pass, 29 skip, 0 fail**.
+- The flake predates this change. It is not investigated here; it is a candidate for the §9 loopback-port class.
+
+**Drift:** none. Only the test file and the README changed; no source change. Nothing published.

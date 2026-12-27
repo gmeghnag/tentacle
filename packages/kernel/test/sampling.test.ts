@@ -11,12 +11,34 @@ import {
   type Model,
   createAnthropic,
   createOpenAICompatible,
+  defineTool,
   runAgent,
 } from "../src/index.ts";
 import scenario from "./fixtures/journey.json";
 
 const OPENAI_TEXT = scenario.apis["openai-compatible"].rounds[1] ?? "";
 const ANTHROPIC_TEXT = scenario.apis.anthropic.rounds[1] ?? "";
+
+/** A server that answers `replies` in order (the last one repeated). */
+function rounds(replies: readonly string[]): {
+  fetch: typeof fetch;
+  bodies: Record<string, unknown>[];
+} {
+  const bodies: Record<string, unknown>[] = [];
+  const f = (async (_url: unknown, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+    const reply = replies[Math.min(bodies.length - 1, replies.length - 1)] ?? "";
+    return new Response(reply, { headers: { "content-type": "text/event-stream" } });
+  }) as unknown as typeof fetch;
+  return { fetch: f, bodies };
+}
+
+const getOrder = defineTool<{ id: string }>({
+  name: scenario.tool.name,
+  description: scenario.tool.description,
+  parameters: scenario.tool.parameters,
+  run: async () => scenario.toolResult,
+});
 
 function server(reply: string): { fetch: typeof fetch; bodies: Record<string, unknown>[] } {
   const bodies: Record<string, unknown>[] = [];
@@ -149,12 +171,107 @@ describe("Anthropic", () => {
     });
   }
 
-  test("a non-numeric value is refused before any request", () => {
+  for (const bad of ["40", Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+    test(`a value that is not a finite number (${String(bad)}) is refused before any request`, () => {
+      const srv = server(OPENAI_TEXT);
+      const model = createOpenAICompatible({
+        baseURL: "http://m/v1",
+        model: "m",
+        fetch: srv.fetch,
+      });
+      expect(() => runAgent({ model, messages: ask, topK: bad as unknown as number })).toThrow(
+        DevkitUsageError,
+      );
+      expect(() =>
+        createOpenAICompatible({
+          baseURL: "http://m/v1",
+          model: "m",
+          fetch: srv.fetch,
+          temperature: bad as unknown as number,
+        }),
+      ).toThrow(DevkitUsageError);
+      expect(srv.bodies).toEqual([]);
+    });
+  }
+});
+
+/** 0 is the usual "deterministic" setting: a set value, never "unset". */
+describe("zero is a value", () => {
+  test("OpenAI-compatible: a per-call 0 wins over a non-zero factory value; a factory 0 is sent", async () => {
     const srv = server(OPENAI_TEXT);
-    const model = createOpenAICompatible({ baseURL: "http://m/v1", model: "m", fetch: srv.fetch });
-    expect(() => runAgent({ model, messages: ask, topK: "40" as unknown as number })).toThrow(
-      DevkitUsageError,
-    );
-    expect(srv.bodies).toEqual([]);
+    const model = createOpenAICompatible({
+      baseURL: "http://m/v1",
+      model: "m",
+      fetch: srv.fetch,
+      retry: false,
+      temperature: 0.7,
+      topK: 0,
+      presencePenalty: 0,
+    });
+    await runAgent({ model, messages: ask, temperature: 0, frequencyPenalty: 0 }).result;
+    expect(pick(srv.bodies[0], OPENAI_KEYS)).toEqual({
+      temperature: 0,
+      top_k: 0,
+      presence_penalty: 0,
+      frequency_penalty: 0,
+    });
+  });
+
+  test("Anthropic: a per-call 0 wins over a non-zero factory value; a factory 0 is sent", async () => {
+    const srv = server(ANTHROPIC_TEXT);
+    const model = createAnthropic({
+      baseURL: "http://m/v1",
+      model: "m",
+      apiKey: "k",
+      fetch: srv.fetch,
+      retry: false,
+      temperature: 0.7,
+      topK: 0,
+    });
+    await runAgent({ model, messages: ask, temperature: 0 }).result;
+    expect(pick(srv.bodies[0], ["temperature", "top_p", "top_k"])).toEqual({
+      temperature: 0,
+      top_k: 0,
+    });
+  });
+});
+
+/** The per-call values reach EVERY round of the run, not only the first. */
+describe("every round", () => {
+  test("OpenAI-compatible: a tool round and the answer round both carry the call's values", async () => {
+    const srv = rounds(scenario.apis["openai-compatible"].rounds);
+    const model = createOpenAICompatible({
+      baseURL: "http://m/v1",
+      model: "m",
+      fetch: srv.fetch,
+      retry: false,
+      topK: 40,
+    });
+    await runAgent({ model, messages: ask, tools: [getOrder], temperature: 0.3, minP: 0.1 }).result;
+    expect(srv.bodies.length).toBe(2);
+    for (const body of srv.bodies) {
+      expect(pick(body, OPENAI_KEYS)).toEqual({ temperature: 0.3, top_k: 40, min_p: 0.1 });
+    }
+  });
+
+  test("Anthropic: a tool round and the answer round both carry the call's values", async () => {
+    const srv = rounds(scenario.apis.anthropic.rounds);
+    const model = createAnthropic({
+      baseURL: "http://m/v1",
+      model: "m",
+      apiKey: "k",
+      fetch: srv.fetch,
+      retry: false,
+      topK: 40,
+    });
+    await runAgent({ model, messages: ask, tools: [getOrder], temperature: 0.3, topP: 0.9 }).result;
+    expect(srv.bodies.length).toBe(2);
+    for (const body of srv.bodies) {
+      expect(pick(body, ["temperature", "top_p", "top_k"])).toEqual({
+        temperature: 0.3,
+        top_p: 0.9,
+        top_k: 40,
+      });
+    }
   });
 });

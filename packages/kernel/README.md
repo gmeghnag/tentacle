@@ -208,6 +208,10 @@ sent at all (the server's own default applies). There is no `seed`.
 - If a server answers 400 naming `top_p`, or naming the non-standard group
   (`top_k`, `min_p`, `repetition_penalty`, dropped together), the request is
   retried once without it, and that `Model` stops sending it.
+- Some recent Claude models refuse `temperature` and `topP` together (a 400
+  naming `top_p`): by the rule above the request is retried without `top_p`,
+  so only `temperature` applies. Set one of the two on those models.
+- A zero is a value: `temperature: 0` on a call overrides the model's.
 - On an Anthropic model, a parameter the Messages API does not accept is a
   `DevkitUsageError` before any request — from `createAnthropic` or from the
   `runAgent` call — never silently ignored. A value that is not a finite
