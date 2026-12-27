@@ -1615,3 +1615,74 @@ None is to be run on the App Store iPhone. Use a second device or a temporary bu
 The task stays in `execution` until that run is recorded (AGENTS §10).
 
 **Executor behaviour:** every finding was closed with a test that is red under the reviewer's own mutation. The fix stayed in scope, and the Execution notes are accurate.
+
+## Review — S5 (second reviewer, Opus 5.6)
+
+*— claude-opus-5-6, 2026-12-27 · fresh context, a different model from the planner, executor and first reviewer (claude-opus-5-5), but the same family. I read the earlier «Review — S5» sections only after forming my own view.*
+
+**VERDICT: REQUEST-CHANGES**
+
+The pure uploader, the core outbox and the ghost-attachment gate hold. The problems are at the edges the tests replace with fakes: the real file adapter, the Expo shell, and the time while a dial is in flight.
+
+### Findings
+
+1. **HIGH — persist-before-push does not hold on the phone: silent loss.** `apps/mobile/src/outbox-fs-expo.ts:51` (`file.write(text)`) and `:54` (`new File(from).move(…)`) drop their promises. In the installed `expo-file-system` 58.0.10 both are `AsyncFunction`s (`ios/FileSystemModule.swift:382`, `:434`; its CHANGELOG `:70`, `:164`).
+   - `save()` therefore answers `true` before anything is on disk, and also when the write FAILS. `not-saved` can only come from the synchronous `create`.
+   - Reproduced with the real adapter, store and recorder over a `File` with those semantics. Healthy disk: `persist ok=true | PUSH SENT | … | write landed | move landed`. Failing write, kill, relaunch: `persist ok=true`, `notSaved 0`, the push goes out, and the next run's samples reuse seqs the daemon holds. They are deduped away: phone `queued 0`, daemon without them, nothing reported.
+   - `afterWrite` (`protect`) also runs before the move lands. On a missing path `protect` CREATES A DIRECTORY (`TentacleSensorsModule.swift:48-50`), here named `outbox.json` (from reading, not run).
+   - Owner check 11 ("zero `persist ok=false`") is vacuous until this is fixed.
+   - Known prior art, missed: `docs/feat/mobile-file-preview-cards.md` lists `outbox-fs-expo.ts:51` as an open follow-up. The chat outbox shares the adapter.
+   - *Fix:* await both (or `writeSync`/`moveSync`), and test the adapter itself over an async `File` fake. Make `protect` create a directory only for the directory call.
+2. **HIGH — relaunched before the first unlock, the phone never uploads, even after the unlock.** `sensor-recorder-expo.ts:75-88`: `refreshTarget` runs once after `start()`. While the Keychain is locked, `source.list()` rejects ⇒ `[]` ⇒ target `null`. The round-2 load retry works, but nothing resolves the target again: not the timer, not `active`. Reproduced: after the unlock AND after opening the app, `phase no-target`, `persistence durable`, 0 dials. Only a pairing, a removal or a new process recovers it; after 24 h the queue expires. Round 1's finding 3 is closed in the recorder, not in the app. *Fix:* tell "unreadable" from "none paired", and resolve again when the load lands and on `active`.
+3. **HIGH — a change of app state or recording during a dial leaves the link useless.** `sensor-recorder.ts` (`reconcile`, the `openLink` call) captures `hold` and `background: !active` when the dial STARTS and does not correct them when it lands. `onLinkStatus` reports changes only, so a missed `linkUp` never comes. Reproduced:
+   - (a) a leftover queue is dialling, the person taps record and locks the phone ⇒ the hold is taken, `linkUp` is never sent, and the socket stays up but unused: `offline`, 0 pushes, until that socket happens to drop;
+   - (b) a short dip to the background and back during the dial ⇒ `offline` while the socket is up;
+   - (c) a dial started in the background, the app opened before it lands ⇒ the link is suspended while the app is active, and nothing resumes it.
+   - *Fix:* when the open resolves, reconcile hold, suspend/resume and `linkUp` against the CURRENT state. Test all three.
+4. **HIGH (privacy) — heart data is queued and uploaded while NOT recording.** `stepRecorder` (`sensor-recorder.ts`, `case "port"`) appends every batch and never checks `recording`. Native streams a paired strap whenever the app is active (`SensorHub.swift`, `shouldStayConnected = active || recording`). Reproduced: `recording: false`, 1 push sent; after Stop, new samples are still queued. The umbrella (Design 1) defines recording as "streaming, plus the outbox, plus the hold". *Fix:* no append outside recording, while keeping what native had buffered up to the stop.
+5. **MEDIUM — the outbox replace is not atomic, and the load ignores the leftover.** `move({overwrite: true})` is `removeItem` then `moveItem` (`FileSystemPath.swift`, `move`), not the atomic rename `sensor-outbox-store.ts` promises. After a kill or an error between the two, `outbox.json` is gone and only `.tmp` is left. Reproduced: `load` ⇒ `absent`, 0 of 100 entries, and the next save overwrites the `.tmp`. The window is short, but it opens on every write and the loss is silent. *Fix:* recover a valid `.tmp` when the state file is absent, or use a native replace.
+6. **MEDIUM — removing the target computer selects it again.** `computer-memory.ts` `removeComputer` calls `forgetComputer` BEFORE the store delete, and the shell's `refreshTarget` then reads the list with the computer still in it. Reproduced with two computers: after the removal the target is still the removed one, it is dialled again, and the remaining computer never becomes the target. If the record read wins the race, the phone connects to a computer the person just removed. *Fix:* refresh after the removal.
+7. **MEDIUM — changing computer while the old one's dial is failing opens nothing.** The rejection branch of `openLink` returns on `gen !== linkGen` without `reconcile()`. Reproduced: `opens: ["a"]`, target `b`, `offline` with a queue. An unreachable old computer is the usual reason to switch. While recording, the next batch heals it; with only a leftover queue nothing does until another event.
+8. **MEDIUM — the shell and two guards have no test.** These mutations leave all the S5 tests green: `refreshTarget` never called; `AppState` background ignored; the file adapter's `rename` doing nothing; the late-open guard removed (`gen !== linkGen || … target !== target`), which would adopt the OLD computer's link for the new target. Findings 1, 2 and 6 live exactly there.
+9. **LOW — X → Y → X can push under a stale write.** `persisted` survives a re-sequencing, so if the write for Y fails, going back to X pushes seqs 98–100 whose content on disk is different. A kill then loses samples. *Fix:* clear `persisted` whenever `resync` re-sequences.
+10. **LOW — a phone clock set back stops uploads for that long.** `lastPushAt` is wall time: 1 h back ⇒ the next push after 3610 s (unless 64 KiB queue up first). The 30 s periodic write uses the same comparison. F-S5-20 does not mention it.
+11. **LOW — samples that arrive while a write is in flight at backgrounding** wait for the next 30 s write. When the app is not held awake, iOS may suspend it first.
+
+### Gate and build claims
+
+- `bun run check`, first run: **exit 1**, 30891 pass · 29 skip · 1 fail (`packages/cli/test/desktop-guard-worker-journey.test.tsx` J3). S5 does not touch it, it passes alone, and the machine was loaded. Second full run: **exit 0, 30892 pass · 29 skip · 0 fail**; Biome 4128 files, clean.
+- Logs: `BUILD SUCCEEDED`, 68 Swift tests with 0 failures, e2e `GATE PASS` 2/2: TRUE. They predate round 2, which changed only TypeScript. I did not rebuild or use a simulator. The recorded simulator run shows only `load result=absent`, so no evidence exists of a real outbox write.
+
+### Mutations (each reverted; the tree was clean after)
+
+| Mutation | Result |
+|---|---|
+| The recorder never pushes (the pre-S5 state) | red 8, journey included |
+| No hold wanted | red 9 |
+| No persist-before-push | red 4, journey included |
+| `resync` always drops | red 4, journey included |
+| `sendable` ignores the target | red 1 |
+| The last release keeps the socket | red 4 |
+| A channel dialled while suspended is kept | red 1 |
+| The four of finding 8 | **green** |
+
+### Attacks tried
+
+- **Ghost attachment: holds.** The hold is per `openComputer` gate, only the sensor link takes the untimed one, and its type exposes no session method. Release during a dial, a double release and overlapping holds all converge.
+- **Journey: real** (real daemon, Noise, `openComputer`, recorder, tool), and red without S5's behaviour. On `main` the modules do not exist, so there it fails at import. Its file system is a synchronous fake, which is why finding 1 passed.
+- **`serve` without S2 / N-1: holds.** `unsupported`, the queue is kept, retried on the next connection.
+- **Late answers after a target change: hold** (generation checks). Late OPENS: findings 3, 7 and 8.
+- **File protection while locked:** class C is the right class, but a failed write is invisible today (finding 1).
+- **Backoff and battery:** both redial loops are capped (30 s and 60 s) with jitter. A 24 h HR backlog drained in 68 pushes. No battery number exists yet.
+
+### On-device checks for the owner
+
+Nothing goes on the App Store iPhone: use a second device or a temporary bundle id, together with S6 (Q14). Checks 1–15 stand; run 11 and 14 only after findings 1 and 2 are fixed. Add:
+- **16:** tap record right after opening the app with a queue left over, and lock at once ⇒ `push ok=true` within about 60 s (finding 3).
+- **17:** strap on, app open, recording off ⇒ no `push` with batches in the log (finding 4).
+- **18:** fill the storage while recording ⇒ `persist ok=false` and no push; free it ⇒ the queue arrives (finding 1).
+- **19:** remove the target computer while another is paired ⇒ no further `open` for the removed one (finding 6).
+
+**Executor and first reviewer:** the plan was followed and the drift declared honestly. The shared blind spot: both trusted the ports (file system, Expo shell, Keychain) and tested only behind them.
+
+*— claude-opus-5-6, 2026-12-27*
