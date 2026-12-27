@@ -3087,3 +3087,25 @@ items in the README. S4 not started.
 **Gate:** `bun run check` → `30979 pass · 29 skip · 0 fail` (2181 files), typecheck clean, lint 0/0.
 
 **Still open (unchanged, not this round's):** the GitHub CI runs (no push), the harness bench vs `main` before the merge (REQUIRED, the orchestrator's), npm environment enforcement (UNVERIFIED). The owner's first-publish steps in «Execution — S3» stand.
+
+## Review — S3 round 2
+
+*— claude-opus-5-5, 2026-12-27 — fresh-context reviewer of round 1, SAME model as the executor (same caveat: a different-model pass on S3a remains advisable).*
+
+**VERDICT: APPROVE** (S3a still needs the owner's harness bench vs `main` before merge: `loop.ts` / `executor.ts` changed).
+
+**Gate (re-run):** `bun run check` → `30979 pass · 29 skip · 0 fail`, 2181 files; typecheck clean; lint `No fixes applied` (0/0). +2 tests vs round 1, the new ones.
+
+**Findings of «Review — S3», each re-checked on `636d3cbfa`:**
+
+1. **Closed.** `devkit-release-workflow.test.ts` now compares the `publish` steps whole and in order (setup-node → version assert verbatim → download → `sha256sum -c` → `npm publish … --ignore-scripts`) and pins every step `env` to `needs.build.outputs.{sha256,tarball}`. Re-mutation X9 (`curl … | sh; npm --version` step) → **red**; publish moved before the sha check → **red**; reverted.
+2. **Closed.** `RunQueue.fail` keeps `failure` only when nobody was waiting. My round-1 repro now prints `0 rejected TypeError: boom` / `1 resolved`; the new devkit-run case is red with the old `fail()` restored (mutation), green after; reverted.
+3. **Closed.** `devkit.yml` push + PR paths add `package.json`, `tsconfig.json`, `LICENSE`, `NOTICE`, pinned by a new exact-list test.
+4. **Closed.** Two-pass build (`--removeComments` JS, then `--emitDeclarationOnly`); the build fails on any `docs/(feat|fix|eval)/` left in JS. Rebuilt here: 0 `.js` files with comments or doc refs, `.d.ts` keep JSDoc (30 blocks in `devkit/types.d.ts`); `devkit:pack OK — 72 files, 265112 B (cap 331000)`; the file list is unchanged. (Execution's 264 960 B predates the +2-line README note; within the cap.)
+5. **Closed (as documented behaviour).** README: `approve` gets no signal; a never-settling one keeps `run.result` waiting — give it a timeout. Acceptable at 0.x (an `approve` signal is additive later).
+
+**Re-run on the NEW tarball** (installed into the `.tentacle/tmp/devkit-s3-review/` consumer copy): `devkit journey OK` on node v20.20.2, v25.0.0, bun 1.4.5, workerd; `tsc` node16 + bundler rc 0. Tree clean after every mutation.
+
+**No regressions seen:** the round-2 diff touches no kernel loop/executor code, no tentacle package, no test outside `packages/kernel` and `scripts/test`. Nothing published; CI runs still pending a push (Execution «Unverified», unchanged).
+
+**Executor behaviour:** fixed each finding narrowly, with a red-first test for the two that are code; no scope creep.
