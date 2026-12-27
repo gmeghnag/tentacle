@@ -22,6 +22,8 @@ import type { ChatMessage, ToolCall } from "./model.ts";
 
 // Moved to the kernel (docs/feat/tentacle-devkit.md S1): one definition.
 export { invalidArgumentsMarker, wireArguments } from "@tentacle/kernel";
+// Part B's answers moved with the round executor (S2b): one definition.
+export { answerOutstandingCalls } from "@tentacle/kernel";
 
 /** What a repair changed, and where (`index` is the position in the INPUT). */
 export type HistoryIssue =
@@ -259,44 +261,4 @@ export function describeRepairs(counts: RepairCounts): string {
     parts.push(plural(counts.orphanResults, "stray tool result", "stray tool results"));
   }
   return `history repaired for the model: ${parts.join(", ")} — the saved session is unchanged`;
-}
-
-/**
- * Part B (the exception-safe tool loop): the `tool` messages that answer every
- * call of `calls` still unanswered in `owner`'s block, in call order, with
- * `noteFor(call)` as content. `[]` when `owner` is no longer in `messages` (a
- * context reset replaced the history) or when anything other than its results
- * follows its block — answers are only ever appended, never spliced in.
- */
-export function answerOutstandingCalls(
-  messages: readonly ChatMessage[],
-  owner: ChatMessage,
-  calls: readonly ToolCall[],
-  noteFor: (call: ToolCall) => string,
-): ChatMessage[] {
-  const at = messages.lastIndexOf(owner);
-  if (at === -1) {
-    return [];
-  }
-  let end = at + 1;
-  const answered = new Set<string>();
-  while (messages[end]?.role === "tool") {
-    const id = messages[end]?.toolCallId;
-    if (id !== undefined) {
-      answered.add(id);
-    }
-    end++;
-  }
-  if (end < messages.length) {
-    return [];
-  }
-  const answers: ChatMessage[] = [];
-  for (const call of calls) {
-    if (answered.has(call.id)) {
-      continue;
-    }
-    answered.add(call.id);
-    answers.push({ role: "tool", content: noteFor(call), toolCallId: call.id });
-  }
-  return answers;
 }

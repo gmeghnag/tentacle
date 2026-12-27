@@ -5,6 +5,7 @@
  * with a typed handler. The registry validates arguments against `inputSchema`
  * before `execute` is ever called, so handlers receive already-valid input.
  */
+import type { SpawnKind, ToolConcurrency } from "@tentacle/kernel";
 import type { ArtifactMeta, AttachmentRef } from "@tentacle/protocol";
 import type { z } from "zod";
 import type { ExecutionEnvironment } from "./execution.ts";
@@ -310,24 +311,6 @@ export interface Tool<Input = unknown> {
   execute(input: Input, ctx: ToolContext): Promise<ToolResult>;
 }
 
-/** A spawned sub-agent's kind: `read-only` when its whole tool-set only reads. */
-export type SpawnKind = "read-only" | "writer";
-
-/**
- * A resource a call touches. Two keys CONFLICT iff they name the same
- * `resource` and at least one is a `write`.
- */
-export interface ResourceKey {
-  readonly mode: "read" | "write";
-  readonly resource: string;
-}
-
-/**
- * A tool's concurrency class: `"exclusive"`, or a TOTAL function of the call's
- * (unvalidated) input to its keys — a garbage input must give `"exclusive"`;
- * a throw counts as `"exclusive"`. A call is read-class iff its keys are
- * non-empty and all `read`.
- */
-export type ToolConcurrency =
-  | "exclusive"
-  | ((input: unknown) => readonly ResourceKey[] | "exclusive");
+// The scheduler's tool facts moved to the kernel with `round-plan.ts`
+// (docs/feat/tentacle-devkit.md S2b): one definition, re-exported.
+export type { ResourceKey, SpawnKind, ToolConcurrency } from "@tentacle/kernel";

@@ -1,16 +1,17 @@
 /**
  * `runAgent` — the kernel's round loop as one call (docs/feat/tentacle-devkit.md).
  *
- * S2a: a minimal INTERNAL `runAgent` over the kernel's round loop
- * (`loop.ts`, the same loop tentacle runs), the temporary sequential executor
- * (`executor-min.ts`, replaced in S2b) and `inline-images.ts` (image bytes →
- * refs + an in-memory source). S3 wraps it in the public façade.
+ * A minimal INTERNAL `runAgent` over the kernel's round loop (`loop.ts`, the
+ * same loop tentacle runs), the round executor (`executor.ts`, the same
+ * executor tentacle runs — S2b; no `authorize` is passed, so the built-in
+ * allow-all) and `inline-images.ts` (image bytes → refs + an in-memory
+ * source). S3 wraps it in the public façade.
  */
-import { type MinToolEvent, minimalExecutor } from "./executor-min.ts";
+import { type ExecutorEvent, kernelToolRound } from "./executor.ts";
 import { InlineImages } from "./inline-images.ts";
 import { type LoopStopReason, runLoop } from "./loop.ts";
 import type { ImageRef, KernelMessage, ModelProvider, ToolCall } from "./model.ts";
-import { type KernelTool, toolDefinition } from "./tool.ts";
+import { type KernelTool, type KernelToolResult, toolDefinition } from "./tool.ts";
 
 export type RunContentPart =
   | { readonly type: "text"; readonly text: string }
@@ -83,14 +84,14 @@ export function runAgent(options: RunAgentOptions): AgentRun {
       }
       let stop: RunStopReason = "end_turn";
       const tools = options.tools ?? [];
-      for await (const event of runLoop<KernelMessage, MinToolEvent>({
+      for await (const event of runLoop<KernelMessage, ExecutorEvent<KernelToolResult>>({
         model: options.model,
         messages,
         ...(options.signal ? { signal: options.signal } : {}),
         ...(options.maxRounds !== undefined ? { maxRounds: options.maxRounds } : {}),
         tools: tools.map(toolDefinition),
         attachments: images,
-        hooks: { runTools: minimalExecutor(tools, messages, options.signal) },
+        hooks: { runTools: kernelToolRound(tools, messages, options.signal) },
       })) {
         switch (event.type) {
           case "text":
@@ -98,14 +99,24 @@ export function runAgent(options: RunAgentOptions): AgentRun {
             yield { type: event.type, delta: event.delta };
             break;
           case "tool_start":
+            yield {
+              type: "tool_start",
+              call: { id: event.id, name: event.name, arguments: event.arguments },
+            };
+            break;
           case "tool_result":
-            yield event;
+            yield {
+              type: "tool_result",
+              callId: event.id,
+              content: event.result.content,
+              isError: event.result.isError === true,
+            };
             break;
           case "turn_end":
             stop = stopOf(event.reason);
             yield { type: "turn_end", stop };
             break;
-          // usage, commits, notices: not part of the devkit's event stream (yet).
+          // usage, commits, phases, notices: not part of the devkit's event stream (yet).
         }
       }
       settled.resolve({ messages, stop });
