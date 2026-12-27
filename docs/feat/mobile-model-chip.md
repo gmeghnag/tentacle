@@ -45,29 +45,41 @@
 
 ### Design
 
+*(Revision 2 after the plan review — every finding verified against the code and either fixed or rebutted in «Revision log» below.)*
+
+**Needs the owner's OK before execution:** the dimmed secondary word is NOT an effort (no wire field, STOP rule). The pill shows the name alone unless the id carries a `:tag`. Most ids (`claude-sonnet-4-5`, `DeepSeek-V4.1-Flash-1017`) have none, so the pill will usually differ from variant A's «sonnet high». Approve that, or open a protocol task for an effort field first.
+
 1. **Pure module `src/model-chip.ts`** (React-free, §7):
-   - `modelChipView({ model, canModel, busy }) → { visible, name, qualifier, locked, accessibilityLabel, accessibilityHint }`.
-   - `splitModelName(id)`: short name = the id up to the first `:` (e.g. `qwen3.8-27b-nvfp4:high`-style tags) — the part after the colon, if any, is the dimmed `qualifier` (e.g. `qwen3:8b` → `qwen3` + `8b`); a vendor prefix before `/` is dropped (`anthropic/sonnet` → `sonnet`); date suffix `-20250929` is dropped from the name. Unknown shape → name = whole id, no qualifier. Never invents a word.
-   - `MODEL_LOCKED_TOAST = "Model is set by this session"` (exported constant; single translation point).
-   - `chipPress({ locked }) → "open-models" | "toast"` — the only branch of the tap.
-   - `visible` is false while `model` is `undefined` (no pill rather than a blank one; see Failure modes).
-2. **Controller** (`session-screen-controller.ts`): add `modelChip` to the session view (from `modelOf()` + `canModel`) and a `tapModelChip()` action: `chipPress` → `openModels()` or raise the toast. `canModel` stays computed in ONE place (a local `const` shared by `commands()` input and the chip).
-3. **View-model** (`session-view.ts`): REMOVE `headerModel` (`:245`) and its derivation; `header.model` stays only if still used by the chip/ring, else dropped. Folder stays.
-4. **Toast:** a small `ui/Toast.tsx` (render-only; text from the view) shown above the composer for 2.5 s (timer owned by the controller, cleared on unmount/next press; Reduce Motion → no fade). Announced to VoiceOver (`accessibilityLiveRegion`/`AccessibilityInfo.announceForAccessibility`).
-5. **Components (render only):** `ui/ModelChip.tsx` — a `Pressable` (`testID composer-model-chip`) with the pill: height 32, `borderRadius 16`, `backgroundColor: palette.accentSoft`, name in `palette.label`, qualifier in `palette.sec`, `numberOfLines={1}`, `ellipsizeMode="tail"`, `flexShrink: 1`, `maxWidth` a fraction supplied by layout (below); locked → `opacity` dim (name+qualifier both `palette.sec`), `accessibilityState={{ disabled: true }}` is NOT set (it must stay tappable for the toast) — instead the label says «Model, locked for this session». `Composer.tsx` receives `modelChip` + `onModelChip` props and places it after «+».
-6. **Width rule** (pure, in `model-chip.ts`, tested): `modelChipMaxWidth(rowWidth)` = at most 45% of the row on compact, so the input keeps ≥ 80 pt and the send/mic cluster is never pushed out; on open shape the row has no input so up to 60%.
-7. **Header:** `HeaderPane.tsx:139-175` keeps only the folder line; `session-header-model` removed; the subtitle Pressable stays (tap → Session info, folder only); its `accessibilityLabel` = folder path. Empty folder → no subtitle (as today when both were null).
-8. **Reuse:** Model sheet, `openModels`, `chooseModel`, `modelErrorText` unchanged.
+   - `splitModelName(id)` composed on `shortModel` (`session-info.ts:400`, everything after the LAST `/`): `name`/`qualifier` = the shortened id split at its first `:` (`x/qwen3:8b` → `qwen3` + `8b`; `a/b:tag/c` → shortModel gives `c` → name `c`, no qualifier; the `:` before a `/` belongs to the namespace and is gone). **No date-suffix stripping** (two dated ids must stay distinguishable); the full id goes in the accessibility label.
+   - `modelChipView({ model, canSwitch }) → { visible, name, qualifier, locked, accessibilityLabel }`; `visible` false while `model` is undefined/empty.
+   - `MODEL_LOCKED_TOAST = "Model is set by this session"` (single exported string, the single future translation point); the locked accessibility label is built from it (`"<model>, ${MODEL_LOCKED_TOAST}"`) — one string.
+   - `chipPress({ locked }) → "open-models" | "toast"` — the tap's only branch.
+   - `modelChipMaxWidth(windowWidth, shape)`: `windowWidth` from `useWindowDimensions()` (no `onLayout`, no extra pass; rotation/Split View re-render anyway). Compact: the pill ≤ 45% of (windowWidth − 24 bar padding − 14 field padding), keeping the input ≥ 80 pt; open shape: ≤ 60%.
+2. **`headerModel` STAYS in the view** (finding 1: it feeds the sub-agent hub as `mainModel`, `SessionScreen.tsx:1056,1068`, `session-store.ts:79` `"view.headerModel": ["header","hub"]`, tests `session-screen-info.test.ts:294`, `session-screen-model.test.ts:153,211`, `profile-picker.test.ts:200,223`). Only the header's RENDERING drops it. Because the header no longer reads it, its store entry becomes `["hub"]` (and `session-store.test.ts` is updated if it pins that map). Its field comment (`session-view.ts:241-245`) is reworded: «the main model, for the hub; the header does not show it».
+3. **New view fields** (in `sessionView`, fed by the controller): `view.modelChip` (the `modelChipView` result) and `view.modelToast: string | null`. Store entries (`session-store.ts`, next to `:79`): `"view.modelChip": ["composer"]`, `"view.modelToast": ["composer"]`. A test pins that both keys exist (a missing key would silently not repaint).
+4. **Controller** (`session-screen-controller.ts`):
+   - `canSwitchModel()` — a function in controller scope BEFORE `commands()`, read at EMIT time (the handle can change on re-attach, finding 6), used by both `commands()` (replacing the inline `:1517` expression) and the chip.
+   - `tapModelChip()` — `chipPress` → `openModels()` (`:2642`) or `showModelToast()`.
+   - Toast: state `modelToast` + a timer cloned from `compactedTimer` (`:993-1003`): 2.5 s, restarted by a repeat tap, cleared on dispose. VoiceOver: the controller calls an INJECTED `announce(text)` dep (default `AccessibilityInfo.announceForAccessibility` wired at the screen, a spy in tests).
+5. **Layout — the chosen approach (finding 2).** In compact shape «+» is `position:absolute; left:2` (`Composer.tsx:501`) and the input (first child, never remounted — `:266-270`) has `marginLeft: 38` (`:485`); a sibling after «+» would land right of the input. So:
+   - **Compact:** «+» and the pill become ONE absolute leading cluster (`position:absolute; left:2; top:-4; flexDirection:row; alignItems:center; gap:4`), wrapping the existing «+» `Pressable`. The cluster wrapper exists in BOTH shapes and only its style switches absolute↔in-flow (as `plusCompact` does today): a style change, never a re-parent. The input's `marginLeft` becomes `38 + (pillWidth + 4)`, where `pillWidth` comes from the cluster's `onLayout` (stored in state; ONE extra render only when the pill's width changes — model switch, font scale, rotation — never per keystroke). The input is a prop update, still first child, so keyboard/focus are untouched. The hint therefore starts after the pill: this IS what the mockup draws (`variante-A.png`, frame 1: pill, then «Message tentacle»); the review's «further right than the mockup» does not hold.
+   - **Open shape** (buttons wrap to the 36 pt line under the input): the cluster is in flow: «+», pill (`flexShrink:1`, `maxWidth` from `modelChipMaxWidth`), the `flex:1` spacer, send-now, mic. The 36 pt line must hold «+» 44 + pill ≤ 60% + mic 44 (+ send 44 or send-now) at 402 pt: checked by the pure width rule (test) and on `0FA4B51F`.
+   - No pill (`visible:false`) → the cluster is «+» alone and `marginLeft` is today's 38: pixel-identical to today.
+6. **Components (render only):** `ui/ModelChip.tsx` (`testID composer-model-chip`): height 32, `borderRadius:16`, `backgroundColor: palette.accentSoft` (the «+»/mic tint, `theme.ts:137`), name `palette.label`, qualifier `palette.sec`, `numberOfLines={1}` `ellipsizeMode="tail"`, `maxFontSizeMultiplier={DENSE_FONT_SCALE}` (1.4), `minHeight 32` so it grows with Dynamic Type. Locked: both parts `palette.sec` + reduced opacity; NOT `disabled` (the tap must reach the toast); `accessibilityRole="button"`. `ui/Toast.tsx`: render-only, text from `view.modelToast`, above the composer, no fade under Reduce Motion.
+7. **Header (finding 8):** a pure `headerSubtitle({ folder })` in `chat-header.ts` returns `{ visible, label, a11y }` from the folder only; `HeaderPane.tsx:139-175` renders it (guard `view.headerFolder === null` only; the `headerModel` `<Text>` and its `session-header-model` testID are removed; `accessibilityLabel` = folder path). The red test asserts on `headerSubtitle`, NOT on removing the `headerModel` field.
+8. **Reuse:** Model sheet, `openModels`, `chooseModel`, `modelErrorText`, `modelRefusal` unchanged.
 
 ### Files
 
 In dependency order:
-1. `apps/mobile/src/model-chip.ts` (new) + `apps/mobile/test/model-chip.test.ts` (new)
-2. `apps/mobile/src/session-view.ts` — drop `headerModel` (`:245`), add `modelChip` slice; `test/session-view-header.test.ts` — the `headerModel` cases (`:48-71`, `:113-117`) become «header carries no model».
-3. `apps/mobile/src/session-screen-controller.ts` — shared `canModel` const (`:1517`), `modelChip` in view (near `:1413`), `tapModelChip` (next to `openModels`, `:2642`), toast state/timer; `test/` controller test beside the existing session-screen-controller tests.
-4. `apps/mobile/src/ui/ModelChip.tsx`, `apps/mobile/src/ui/Toast.tsx` (new), `apps/mobile/src/ui/Composer.tsx` (props + placement after «+», `:~287`), `apps/mobile/src/screens/session/ComposerPane.tsx` (pass props, `:184`), `apps/mobile/src/screens/session/HeaderPane.tsx` (`:139-175`).
-5. `apps/mobile/e2e/flows/56-model-chip.yaml` (new; number verified free at execution — the repo pattern is numbered Maestro flows, `55-model-picker.yaml` is the neighbour): chip visible → tap → `model-sheet` visible (reuses `_pair.yaml`, `_open-session.yaml`); locked session → tap → toast text, no `model-sheet`; header has no `session-header-model`.
-6. `changelog.d/mobile-model-chip.changed.md`; `TODO.md` entry status.
+1. `apps/mobile/src/model-chip.ts` (new) + `apps/mobile/test/model-chip.test.ts` (new).
+2. `apps/mobile/src/chat-header.ts` (+`headerSubtitle`) + `test/chat-header.test.ts`.
+3. `apps/mobile/src/session-view.ts` — keep `headerModel` (`:245,:362`, comment reworded), add `modelChip`/`modelToast`; `test/session-view-header.test.ts` (`:48-71,:113-117` stay: the field remains for the hub).
+4. `apps/mobile/src/session-store.ts` (`:79` → `["hub"]`; new `view.modelChip`/`view.modelToast` entries) + `test/session-store.test.ts`.
+5. `apps/mobile/src/session-screen-controller.ts` — `canSwitchModel()` before `commands()` (replaces `:1517`), `modelChip`/`modelToast` in the view (near `:1413`), `tapModelChip`, toast timer, injected `announce`; a test beside `test/session-screen-model.test.ts` (it already has the «handle without `models`» case, `:128`).
+6. `apps/mobile/src/ui/ModelChip.tsx`, `apps/mobile/src/ui/Toast.tsx` (new); `apps/mobile/src/ui/Composer.tsx` (leading cluster + `marginLeft` + props, `:266-360,:485-501`); `apps/mobile/src/screens/session/ComposerPane.tsx` (props, `:184`); `apps/mobile/src/screens/session/HeaderPane.tsx` (`:139-175`); `apps/mobile/src/screens/SessionScreen.tsx` (announce wiring only).
+7. `apps/mobile/e2e/flows/55b-model-chip.yaml` (new; number: `56`–`62` are taken, `55b` is free and follows the repo's `51b-` suffix pattern next to `55-model-picker.yaml`): pill visible → tap → `model-sheet` → pick → pill shows the new model; `session-header-model` absent. **The locked case is NOT reachable in Maestro** — the e2e harness's daemon always offers `models`/`setModel` and no fixture has a handle without them; it is covered only by the controller test (and one simulator screenshot is not possible either: stated honestly in the QA plan).
+8. `changelog.d/mobile-model-chip.changed.md`.
 
 ### Failure modes
 
@@ -80,7 +92,7 @@ In dependency order:
 | Very long name | Tail «…», `flexShrink`, max width rule (Design 6); the input keeps ≥ 80 pt; qualifier truncates first. |
 | Narrow 402 pt (iPhone 17 Pro, `0FA4B51F`) | Compact row = «+» 44 + pill ≤ 45% + input + mic 44 (+ send): verified on the simulator with the long name `qwen3.8-27b-nvfp4:high`. |
 | Dynamic type (up to AX sizes) | Pill height is `minHeight 32` and grows with text; font capped at `DENSE_FONT_SCALE`; at the cap the max-width rule still holds; screenshot at the largest setting. |
-| Locked (`canModel` false) | Dimmed look; tap → toast «Model is set by this session», no sheet. The commands list has no Model row in this case (`session-commands.ts:153`), consistent. |
+| Locked (`canModel` false) | Dimmed look; tap → toast «Model is set by this session», no sheet. The commands list has no Model row in this case (`session-commands.ts:153`), consistent. Reached only via the controller test. |
 | Turn running / link down / ended (canModel true) | Tap opens the sheet; rows are dimmed with the existing refusal (`modelRefusal`) — unchanged behaviour, not a new rule. |
 | Toast repeated taps | One toast; the timer restarts; cleared on unmount (no leak, no stale timer). |
 | Session with no folder | Header shows the title only (no subtitle). |
@@ -91,15 +103,27 @@ In dependency order:
 Red before green (§9): the new tests are written first against the missing module / the old `headerModel`, shown failing on the assertion, then green; the header test is red on the current code because `headerModel` is still produced.
 
 - `model-chip.test.ts`: `splitModelName` cases (plain, `:tag`, vendor prefix, date suffix, empty, very long); `modelChipView` (undefined model → invisible; `canModel` false → `locked`, label says locked); `chipPress` (locked → toast, unlocked → open-models); `MODEL_LOCKED_TOAST` exact text; `modelChipMaxWidth` (402-pt row keeps the input ≥ 80 pt; never negative on tiny widths).
-- `session-view-header.test.ts`: the view has NO `headerModel`; the folder still present (**red now**).
-- Controller test with the existing fakes: `tapModelChip` with `models`+`setModel` → `openModels` ran (`modelSheet` non-null); without them → toast set, `modelSheet` null; toast clears after its timeout (fake timer) and on dispose.
+- `chat-header.test.ts`: `headerSubtitle({folder})` → label/a11y from the folder only, invisible when no folder (**red now**: the function does not exist; the old guard also required `headerModel === null`). `session-view-header.test.ts` keeps its `headerModel` cases (the hub uses it).
+- `session-store.test.ts`: `view.modelChip`/`view.modelToast` have entries repainting `composer`; `view.headerModel` repaints `hub` only.
+- Controller test with the existing fakes: `tapModelChip` with `models`+`setModel` → `openModels` ran (`modelSheet` non-null); without them → toast set, `modelSheet` null, the injected `announce` spy called with `MODEL_LOCKED_TOAST`; toast clears after its timeout (fake timer) and on dispose; `canSwitchModel()` re-read after a handle change.
 - Mutation check (§9): break `chipPress` (always open-models) → the locked test fails; revert.
 - No component tests (the TUI-style harness does not render RN); the render is covered by the simulator QA and the Maestro flow.
-- **Core journey** (single client, no cross-principal): Maestro `56-model-chip` above is the journey (tap pill → sheet → pick → pill shows the new model; locked → toast). Written red-first: on the pre-feature build the first `assertVisible composer-model-chip` fails.
+- **Core journey** (single client, no cross-principal): Maestro `55b-model-chip` above is the journey (tap pill → sheet → pick → pill shows the new model; header has no model). The locked → toast branch is covered by the controller test only (no Maestro fixture reaches it). Written red-first: on the pre-feature build the first `assertVisible composer-model-chip` fails.
 
-**Simulator QA plan (headless, simulators only, never a physical device):** build for simulator `0FA4B51F` (iPhone 17 Pro, 402 pt) and one wide device; screenshots saved under `.tentacle/tmp/mobile-model-chip/` and pasted by name into Execution: (1) rest, short model; (2) long model name; (3) 4-line draft with the keyboard open; (4) locked session + toast; (5) the sheet opened from the pill; (6) **the session header** — title + folder only, no model, in idle, running, offline; (7) light and dark; (8) largest Dynamic Type. Metro/simulator processes started by the executor are stopped by pid at the end.
+**Simulator QA plan (headless, simulators only, never a physical device):** build for simulator `0FA4B51F` (iPhone 17 Pro, 402 pt) and one wide device; screenshots saved under `.tentacle/tmp/mobile-model-chip/` and pasted by name into Execution: (1) rest, short model; (2) long model name; (3) 4-line draft with the keyboard open; (4) locked session + toast — NOT reachable on the real harness (always offers `models`); shown only by forcing the controller test's locked handle is impossible on device, so the toast gets a screenshot only if a build flag/fixture is added (out of scope; the owner is told); (5) the sheet opened from the pill; (6) **the session header** — title + folder only, no model, in idle, running, offline; (7) light and dark; (8) largest Dynamic Type. Metro/simulator processes started by the executor are stopped by pid at the end.
 
 **Validation:** `bun test apps/mobile/test/model-chip.test.ts` per slice → full `bun run check`; lint baseline clean (§6).
+
+### Revision log (plan review, REQUEST-CHANGES)
+
+1. `headerModel` consumers — **accepted**, verified by `rg` (hub `mainModel`, store map, 5 tests): field kept, render dropped (Design 2).
+2. Compact placement — **accepted**, verified at `Composer.tsx:485,501`: leading cluster + measured `marginLeft` (Design 5). The «hint further right than the mockup» sub-point is **rebutted**: `variante-A.png` frame 1 draws pill then hint.
+3. `shortModel` — **accepted**: composed on it; date-strip dropped (Design 1).
+4. Secondary word — **accepted**: now an explicit owner-approval item at the top of Design.
+5. Flow number — **accepted**: `56`–`62`+ taken; `55b-model-chip.yaml`; locked case not reachable in Maestro (Files 7).
+6. `canModel` — **accepted** (`canSwitchModel()`, Design 4).
+7. Toast — **accepted**: view fields, store slices, injected `announce`, single string (Design 1, 3, 4).
+8. Header — **accepted**: `headerSubtitle` pure + test on it (Design 7).
 
 **Notes / debt (for the owner):** the dimmed secondary word is an id-derived qualifier, not an «effort» — a real effort word needs a protocol/daemon field (separate task); i18n is a single constant, not a locale table, because the app has none yet.
 
