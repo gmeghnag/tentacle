@@ -1650,3 +1650,40 @@ tools) rest on the await-parity argument + the full gate.
 3. *(unverified)* Harness bench vs `main` — orchestrator, gates the merge.
 
 **Executor behaviour.** Execution is accurate: every cited claim checked held (mutation counts differ — 19 vs my 28 — only because I ran two more files, `wiring` and `acp-journey`). Drift is disclosed and justified.
+
+## Review — S2b (second reviewer, Opus 5.6)
+
+*— claude-opus-5-6 (fresh context; a different model from planner, executor and first reviewer — claude-opus-5-5 — but the SAME family), 2026-12-27. Scope: `1fb482080..371561d9f` (one code commit, `80c1f7fd3`; no fix round). Own view, fuzz and mutant list formed before reading «Review — S2b».*
+
+**VERDICT: APPROVE** — no behaviour difference found, no blocking finding. The S2b harness bench vs `main` is not recorded and stays the merge gate.
+
+**Gate.** `bun run check` on the clean HEAD: exit 0, **30815 pass / 29 skip / 0 fail** (30844 tests, 2167 files), typecheck + lint clean.
+
+**Differential fuzz** (new script; `1fb482080`'s `agent/src` vs HEAD's, same seeds, whole ordered log compared: events, requests, asks with their options, hooks, spans, spills, history length at every event, late effects after a `break`). It drives what the executor's fuzz did not: `tool_call` hooks (deny / rewrite / force), `tool_result` hooks, spill to `env` and to the sink, `shapeResult`, `context_reset`, resumed rounds, a tool switched off mid-turn, steers, child asks in phase 2, session grants, duplicate ids, aborts at 12 kinds of point. **40 000 seeds × 2 turns, ~4.25 M log lines: 0 differences** (~13 800 resumed, ~8 200 early `break`s, ~4 400 resets). A first run showed 3; the old code against itself showed the same 3 (my script compared the log while late effects still landed). Fixed, then 0.
+
+**Findings (none blocking)**
+1. **A dropped `authorize` fails open, and only tests notice** (`executor.ts` `RoundInput.authorize?`, `authorizeOf`). Deleting the `authorize:` hook in `agent.ts` passes `tsc` and lint, and every call then runs unasked. Today 56 tests go red, so tentacle is protected; but this is the silent decoupling of AGENTS §7, one deleted line away. Make it REQUIRED in `RoundInput` and let `kernelToolRound` pass `allowAll` explicitly: same behaviour, and the omission becomes a type error. Do it before S3 exposes the seam.
+2. **Group paths no test pins** (`runGroup`; the code is right and the gaps predate S2b, but S3 could break them unseen). Seven mutants survive the agent, kernel, daemon, client and cli tests; the fuzz kills each:
+   - after a cancel in phase 1, the group's next calls are still **asked** (user-visible);
+   - `tool_result` hooks of a group see the model's input, not the rewritten one;
+   - `reconcile` skipped in a group (a redacted denial keeps its structured reply);
+   - `onCall` skipped in a group (`context_reset`'s guard);
+   - no abort check after `beforeRun`;
+   - results pushed twice when the consumer stops during the one-at-a-time fallback;
+   - `shapeResult` given an input other than the call's.
+
+   One test each, at least for the first three.
+3. **`run` must never reject, and a group does not defend itself** (S3 debt). With a rejecting `run`, a call alone fails the turn; a parallel group **hangs forever** plus an unhandled rejection (`void runPrepared(…).then(…)`; reproduced on the kernel alone). Unreachable today: `ToolRegistry.execute` catches, and the devkit never groups. Related and older (S1): `runTool` calls the tool's `validate` outside its `try`, so a throwing validator fails the whole `runAgent` instead of answering the call. Fix both before the executor is public.
+
+**Mutations** (37, in scratch clones, after two first ones in the tree, restored: `git status` clean). 25 killed by the agent + kernel + `engine-runtime` tests, 3 more by the daemon tests (the resumed-call hold), 7 = finding 2. The last 2 survive the fuzz too: `settled` before `"context_reset"` (equivalent: the owner has left the history, so the `finally` does nothing) and the interceptor's "tool registered" check (my fuzz always registers it; read, same as the old code). Those 2 were not run on the daemon / client / cli suites.
+
+**Attacks tried / what holds**
+- Single broker: `authorize` is the same gate over the same requester. Ask requests and options (`toolCallId`, `groupStart`, `origin`) are identical in the fuzz; always-allow-all in the kernel, or no hook, → 56 red each.
+- Auto-accept per ask kind: decided outside this diff (`permission.ts`, daemon); its input, the ask, is unchanged. No `cli` / `daemon` / `client` / `protocol` change.
+- Groups and the `agent_task` lane: order, caps, effective-input dependencies, the `beforeRun` false fallback: identical.
+- Cancel, throw, `break` mid-tool: same answers and notes, real result kept, nothing left unanswered.
+- Persistence order: `history_commit` after the push, one per group; moving either → red.
+- Steering window: `loop.ts` untouched.
+- Unchanged tests: since `1fb482080` only `kernel/test/loop.test.ts` differs (drift 1, justified). No conflict with `main`.
+
+**Executor and first reviewer.** The move is faithful and the record honest. Shared blind spot, the same as in S2a: evidence centred on "the tests stay green", so neither listed the group paths no test covers, and the executor's fuzz left out hooks, resets and resumes.
