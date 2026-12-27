@@ -222,13 +222,54 @@ describe("forgetComputer closes the sensor link (S5, F-S5-7)", () => {
         forgetComputer: (id: string) => {
           forgotten.push(`sensors:${id}`);
         },
+        storeChanged: () => {
+          forgotten.push("sensors:refresh");
+        },
       },
     };
     await withForgottenRecord(memory, "c1", async () => {
       forgotten.push("then");
       return undefined;
     });
-    expect(forgotten).toEqual(["sensors:c1", "then"]);
+    expect(forgotten).toEqual(["sensors:c1", "sensors:refresh", "then"]);
+  });
+
+  // Review — S5 (second reviewer), finding 6: resolving the target before the
+  // delete read the removed computer back and selected it again.
+  test("removeComputer resolves the sensor target only AFTER the delete landed", async () => {
+    const a = app({ id: "c1", deviceKey: "KEY-1" });
+    const order: string[] = [];
+    const memory = {
+      ...a.memory,
+      sensors: {
+        forgetComputer: (id: string) => {
+          order.push(`forget:${id}`);
+        },
+        storeChanged: () => {
+          order.push("refresh");
+        },
+      },
+    };
+    await removeComputer(memory, "c1", async () => {
+      await Promise.resolve();
+      order.push("deleted");
+    });
+    expect(order).toEqual(["forget:c1", "deleted", "refresh"]);
+  });
+
+  test("a failed delete still resolves the target (the store may have changed half-way)", async () => {
+    const a = app({ id: "c1", deviceKey: "KEY-1" });
+    const order: string[] = [];
+    const memory = {
+      ...a.memory,
+      sensors: { forgetComputer: () => {}, storeChanged: () => order.push("refresh") },
+    };
+    await expect(
+      removeComputer(memory, "c1", async () => {
+        throw new Error("keychain");
+      }),
+    ).rejects.toThrow("keychain");
+    expect(order).toEqual(["refresh"]);
   });
 });
 

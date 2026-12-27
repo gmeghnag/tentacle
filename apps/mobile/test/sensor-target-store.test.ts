@@ -52,4 +52,17 @@ describe("sensor target", () => {
       writable: true,
     });
   });
+
+  test("a Keychain read error is `unreadable` (not 'none chosen'), and writes stay refused", async () => {
+    const locked: SecureKV = {
+      get: async () => {
+        throw new Error("errSecInteractionNotAllowed");
+      },
+      set: async () => {},
+      delete: async () => {},
+    };
+    const store = createSensorTargetStore({ kv: locked, keychainAccessible: 0 });
+    expect(await store.read()).toEqual({ chosen: null, writable: false, unreadable: true });
+    await expect(store.write("a")).rejects.toThrow();
+  });
 });

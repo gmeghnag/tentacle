@@ -260,4 +260,18 @@ describe("S5: the sensor link is session-less and separate", () => {
     expect(protect).toContain(".completeUntilFirstUserAuthentication");
     expect(protect).toContain("isExcludedFromBackup = true");
   });
+
+  // Review — S5 (second reviewer), finding 1: a file call on a missing path
+  // must never create a DIRECTORY under the file's name.
+  test("protect creates a directory only when asked (the sensors/ call), never for a file", () => {
+    const glue = code(read(IOS, "TentacleSensorsModule.swift"));
+    const protect = glue.slice(glue.indexOf('AsyncFunction("protect")'), glue.indexOf("OnCreate"));
+    expect(protect).toContain("(uri: String, createDirectory: Bool)");
+    const guard = protect.indexOf("guard createDirectory else");
+    expect(guard).toBeGreaterThan(-1);
+    expect(protect.indexOf("fm.createDirectory(")).toBeGreaterThan(guard);
+    expect(code(read(APP, "src", "sensor-native-expo.ts"))).toContain(
+      "native.protect(uri, o.createDirectory)",
+    );
+  });
 });

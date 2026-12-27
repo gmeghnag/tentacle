@@ -45,6 +45,34 @@ describe("sensor outbox store", () => {
     expect(again.outbox.target).toBe("computer-a");
   });
 
+  // Review — S5 (second reviewer), finding 5: the native replace is remove
+  // then move. Killed between them, only the complete tmp is left.
+  test("killed between the replace's remove and move ⇒ the tmp is recovered, nothing lost", async () => {
+    const fs = memoryFs({ [`${P.state}.tmp`]: serializeSensorOutbox(sample()) });
+    const loaded = await createSensorOutboxStore(fs, ROOT).load();
+    expect(loaded.kind).toBe("loaded");
+    if (loaded.kind !== "loaded") return;
+    expect(loaded.recovered).toBe(true);
+    expect(loaded.outbox).toEqual(sample());
+    // The interrupted replace is finished: the state file is back.
+    expect(fs.files.get(P.state)).toBe(serializeSensorOutbox(sample()));
+    expect(fs.files.has(`${P.state}.tmp`)).toBe(false);
+  });
+
+  test("a tmp from a newer build, with no state file ⇒ refused, and left byte-identical", async () => {
+    const text = JSON.stringify({ schemaVersion: 99, outbox: {} });
+    const fs = memoryFs({ [`${P.state}.tmp`]: text });
+    const store = createSensorOutboxStore(fs, ROOT);
+    expect((await store.load()).kind).toBe("refused");
+    expect(await store.save(sample())).toBe(false);
+    expect(fs.files.get(`${P.state}.tmp`)).toBe(text);
+  });
+
+  test("a cut first write (an unparsable tmp, no state file) ⇒ absent", async () => {
+    const fs = memoryFs({ [`${P.state}.tmp`]: '{"schemaVersion":1,"outb' });
+    expect((await createSensorOutboxStore(fs, ROOT).load()).kind).toBe("absent");
+  });
+
   test("a failed write answers false (not-saved) and leaves the previous file", async () => {
     const fs = memoryFs();
     const store = createSensorOutboxStore(fs, ROOT);

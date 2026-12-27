@@ -3,7 +3,9 @@
  * Design 5): ONE file, `<root>/sensors/outbox.json` =
  * `{schemaVersion: 1, outbox: OutboxState}`, over the chat outbox's `OutboxFs`
  * port and with its rules (`outbox-store.ts`):
- * - **tmp + rename**: a kill between them leaves the previous file intact;
+ * - **tmp + rename**: a kill before the rename leaves the previous file intact;
+ *   the native rename is remove-then-move, so a kill INSIDE it leaves only the
+ *   complete tmp, which `load` recovers when the state file is absent;
  * - **an unknown `schemaVersion` is refused** and the file is left
  *   byte-identical (`refused` ⇒ the uploader's `memory` mode: pushes without a
  *   write are safe because a reload starts with no target and re-sequences);
@@ -44,6 +46,8 @@ export type SensorLoad =
       /** Entries that failed validation and were dropped (each key got a gap). */
       readonly invalid: number;
       readonly persistence: "durable";
+      /** Read from `<state>.tmp`: a replace was cut between its remove and its move. */
+      readonly recovered?: true;
     }
   | { readonly kind: "absent"; readonly outbox: OutboxState; readonly persistence: "durable" }
   | {
@@ -172,6 +176,41 @@ export function createSensorOutboxStore(
     return true;
   };
 
+  /**
+   * The state file is absent. The native replace is remove-then-move (not
+   * atomic, `outbox-fs-expo.ts`), so a kill between the two leaves ONLY a
+   * complete `.tmp`: recover it (Review — S5, second reviewer, finding 5). A
+   * tmp from a newer build is refused like the state file; an unparsable one
+   * is a first write cut short (nothing was ever renamed), so absent.
+   */
+  const recoverTmp = async (): Promise<SensorLoad> => {
+    const tmp = `${paths.state}.tmp`;
+    let text: string | null;
+    try {
+      text = await fs.read(tmp);
+    } catch {
+      return { kind: "storage-locked" };
+    }
+    const absent: SensorLoad = { kind: "absent", outbox: empty(), persistence: "durable" };
+    if (text === null) return absent;
+    const parsed = parseSensorOutbox(text);
+    if (parsed === "corrupt") return absent;
+    if ("version" in parsed) {
+      readOnly = true;
+      return { kind: "refused", version: parsed.version, outbox: empty(), persistence: "memory" };
+    }
+    // Finish the interrupted replace; if that fails, the next save rewrites
+    // the tmp from this very outbox, so nothing is lost either way.
+    await fs.rename(tmp, paths.state).catch(() => {});
+    return {
+      kind: "loaded",
+      outbox: parsed.outbox,
+      invalid: parsed.invalid,
+      persistence: "durable",
+      recovered: true,
+    };
+  };
+
   return {
     async load(): Promise<SensorLoad> {
       let text: string | null;
@@ -180,7 +219,7 @@ export function createSensorOutboxStore(
       } catch {
         return { kind: "storage-locked" };
       }
-      if (text === null) return { kind: "absent", outbox: empty(), persistence: "durable" };
+      if (text === null) return recoverTmp();
       const parsed = parseSensorOutbox(text);
       if (parsed === "corrupt") {
         const asideTo = `${paths.state}.corrupt-${now()}`;

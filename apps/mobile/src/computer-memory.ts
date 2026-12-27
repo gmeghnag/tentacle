@@ -48,9 +48,14 @@ export interface ComputerMemory<Link> {
   /**
    * The sensor runtime (docs/feat/mobile-sensors.md S5, F-S5-7): its link to
    * this computer was dialled with the old record's key, so it closes, and the
-   * target is resolved again from the store.
+   * target is resolved again from the store — by `storeChanged`, called only
+   * AFTER the store holds the change (a removal resolved before its delete
+   * picked the removed computer again: Review — S5, second reviewer, finding 6).
    */
-  readonly sensors?: { forgetComputer(computerId: string): void };
+  readonly sensors?: {
+    forgetComputer(computerId: string): void;
+    storeChanged(): void;
+  };
 }
 
 /**
@@ -98,6 +103,8 @@ export async function withForgottenRecord<Link, R>(
   // before the caller re-reads the computer — a failed rewrite is not a reason to
   // fail the pairing (the extension then shows placeholders, which is safe).
   await memory.pushDirectory?.().catch(() => undefined);
+  // A re-pair: the store's `add` already landed, so the target may be resolved.
+  memory.sensors?.storeChanged();
   return then();
 }
 
@@ -116,5 +123,7 @@ export async function removeComputer<Link>(
     await remove();
   } finally {
     await memory.pushDirectory?.().catch(() => undefined);
+    // After the delete: resolving before it reads the removed computer again.
+    memory.sensors?.storeChanged();
   }
 }

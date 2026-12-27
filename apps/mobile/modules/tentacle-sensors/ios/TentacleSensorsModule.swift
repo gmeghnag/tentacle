@@ -40,12 +40,20 @@ public class TentacleSensorsModule: Module, SensorHubSink {
     // umbrella requires, and the strongest that still lets a locked phone write),
     // plus excluded from backup. Returns what the file system reads back. The
     // simulator has no Data Protection: there it proves the plumbing only.
-    AsyncFunction("protect") { (uri: String) -> [String: Any] in
+    // A missing path is created ONLY for the directory call (`createDirectory`):
+    // for a file, a missing path is an error, never a directory under the
+    // file's name (Review — S5, second reviewer, finding 1).
+    AsyncFunction("protect") { (uri: String, createDirectory: Bool) -> [String: Any] in
       let url = URL(string: uri) ?? URL(fileURLWithPath: uri)
       var target = url.isFileURL ? url : URL(fileURLWithPath: uri)
       let fm = FileManager.default
       var isDir: ObjCBool = false
       if !fm.fileExists(atPath: target.path, isDirectory: &isDir) {
+        guard createDirectory else {
+          throw NSError(
+            domain: "TentacleSensors", code: 2,
+            userInfo: [NSLocalizedDescriptionKey: "protect: no file at \(target.path)"])
+        }
         try fm.createDirectory(at: target, withIntermediateDirectories: true)
       }
       try fm.setAttributes(

@@ -3,15 +3,12 @@ import { Directory, Paths } from "expo-file-system";
  * The sensor runtime bound to the app (docs/feat/mobile-sensors.md,
  * Implementation — S5, Design 8): the ONLY file that binds the native port,
  * `AppState`, the file system, the Keychain target record, timers and
- * `openSensorLink` to `createSensorRecorder`. No decision lives here.
+ * `openSensorLink` to `createSensorRecorder`. No decision lives here: the
+ * target and `AppState` rules are `sensor-shell.ts`'s (tested under Bun).
  *
  * - The link dials with the app's shared dial deps (`dialDeps`, App.tsx) and
  *   its OWN diagnoser, never the per-computer one the main screen reads.
- * - The target is the chosen record (S6 writes it) while still paired, else
- *   the only paired computer, else none.
- * - `AppState`: its own subscription (the main links' effect is untouched):
- *   background ⇒ `link.suspend()` after the hold, active ⇒ `link.resume()` and
- *   a retried load (a `storage-locked` read before the first unlock).
+ * - The target and `AppState` subscription: `bindSensorShell`.
  */
 import * as SecureStore from "expo-secure-store";
 import { AppState } from "react-native";
@@ -23,17 +20,9 @@ import { keychainKV } from "./secure-kv.ts";
 import { type SensorDialDeps, openSensorLink } from "./sensor-link.ts";
 import { SENSOR_PORT } from "./sensor-native-expo.ts";
 import { createSensorOutboxStore, sensorOutboxPaths } from "./sensor-outbox-store.ts";
-import { type SensorRecorder, createSensorRecorder } from "./sensor-recorder.ts";
-import { createSensorTargetStore, resolveSensorTarget } from "./sensor-target-store.ts";
-
-export interface AppSensorRecorder {
-  readonly recorder: SensorRecorder;
-  /** A computer was removed or re-paired: drop its link and resolve the target again. */
-  forgetComputer(id: string): void;
-  /** Resolve the target again (after a pairing). */
-  refreshTarget(): Promise<void>;
-  dispose(): Promise<void>;
-}
+import { createSensorRecorder } from "./sensor-recorder.ts";
+import { type AppSensorRecorder, bindSensorShell } from "./sensor-shell.ts";
+import { createSensorTargetStore } from "./sensor-target-store.ts";
 
 const TARGETS = createSensorTargetStore({
   kv: keychainKV,
@@ -57,7 +46,7 @@ export function createAppSensorRecorder(deps: {
   const paths = sensorOutboxPaths(root);
   const store = createSensorOutboxStore(createExpoOutboxFs(), root, {
     afterWrite: async (path) => {
-      await port.protect(path);
+      await port.protect(path, { createDirectory: false });
     },
   });
   const recorder = createSensorRecorder({
@@ -72,30 +61,13 @@ export function createAppSensorRecorder(deps: {
       return openSensorLink(record, deps.dialDeps(id), { ...options, open: openComputer });
     },
   });
-  const refreshTarget = async (): Promise<void> => {
-    const [{ chosen }, entries] = await Promise.all([
-      TARGETS.read(),
-      deps.source.list().catch(() => []),
-    ]);
-    const paired = entries.filter((e) => e.state === "paired").map((e) => e.id);
-    recorder.setTarget(resolveSensorTarget(chosen, paired));
-  };
-  const subscription = AppState.addEventListener("change", (state) => {
-    const action = foregroundAction(state);
-    if (action === "resume") recorder.setActive(true);
-    else if (action === "suspend") recorder.setActive(false);
-  });
-  void recorder.start().then(refreshTarget, () => deps.log("start", { ok: false }));
-  return {
+  return bindSensorShell({
     recorder,
-    forgetComputer(id) {
-      if (recorder.state().uploader.target === id) recorder.setTarget(null);
-      void refreshTarget();
-    },
-    refreshTarget,
-    async dispose() {
-      subscription.remove();
-      await recorder.dispose();
-    },
-  };
+    source: deps.source,
+    targets: TARGETS,
+    onAppState: (listener) => AppState.addEventListener("change", listener),
+    log: deps.log,
+  });
 }
+
+export type { AppSensorRecorder } from "./sensor-shell.ts";

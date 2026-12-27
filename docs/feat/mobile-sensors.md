@@ -1686,3 +1686,109 @@ Nothing goes on the App Store iPhone: use a second device or a temporary bundle 
 **Executor and first reviewer:** the plan was followed and the drift declared honestly. The shared blind spot: both trusted the ports (file system, Expo shell, Keychain) and tested only behind them.
 
 *— claude-opus-5-6, 2026-12-27*
+
+## Execution — S5 second-review round 2
+
+*This round answers «Review — S5 (second reviewer, Opus 5.6)» (REQUEST-CHANGES).*
+- Every finding is fixed. None is rebutted.
+- Each new test was shown red on the round-1 code (or under the named mutation) before the fix, and every mutation was reverted.
+- Scratch copies are in `.tentacle/tmp/mobile-sensors-s5r3/`.
+
+1. **Finding 1 (HIGH): the Expo file adapter now awaits the native work.**
+   - `apps/mobile/src/outbox-fs-expo.ts:56` awaits `file.write` and `:62` awaits `move`. Both are `AsyncFunction`s in expo-file-system 58; the `.d.ts` types them as `Promise<void>`.
+   - New `apps/mobile/test/outbox-fs-expo.test.ts` (5 tests) runs the REAL adapter over a `mock.module("expo-file-system")` `File` whose writes and moves land later and can reject. It covers the sensor store over the adapter too: a failed native write ⇒ `save` is `false`, and `afterWrite` sees the moved file.
+     - Round-1 adapter: **5/5 red**.
+     - Mutation "drop `await` on write" ⇒ 3 red; "drop `await` on move" ⇒ 3 red; "rename does nothing" (the reviewer's) ⇒ 3 red.
+   - `protect` no longer creates a directory for a file.
+     - The Swift module now takes `protect(uri, createDirectory)` and throws on a missing path unless asked: `TentacleSensorsModule.swift:52`, `guard createDirectory else`.
+     - The JS port is `protect(uri, {createDirectory})`. The recorder passes `true` for `sensors/`; the shell's `afterWrite` passes `false`.
+     - Pinned from source in `sensor-wiring.test.ts` ("protect creates a directory only when asked"), red on the round-1 Swift.
+   - **Shared fix, stated:** the chat outbox uses the same adapter, so its writes are now awaited too. That closes the follow-up listed in `docs/feat/mobile-file-preview-cards.md` for `outbox-fs-expo.ts:51`. The chat suites stay green. `pdf-source.ts:59` is the other port named there; it is not on S5's path and is left as is.
+2. **Finding 2 (HIGH): a locked Keychain is "unknown", not "none paired".**
+   - New pure module `apps/mobile/src/sensor-shell.ts` (`bindSensorShell`, `:56`). It is the target and `AppState` logic moved out of `sensor-recorder-expo.ts`, which now only binds `AppState`, the Keychain and the source to it.
+   - A rejected `source.list()` (`:79`), or `targets.read()` returning `unreadable` (`sensor-target-store.ts:63`), keeps the current target. It logs `target result=unreadable` once and retries every `TARGET_RETRY_MS` = 30 s, and on every `active`, until a read succeeds.
+   - Writes to the target record stay refused after a failed read, since the record may be a newer build's.
+   - New `apps/mobile/test/sensor-shell.test.ts` (6 tests):
+     - mutation "unreadable read as `[]`" (the round-1 `.catch(() => [])`) ⇒ red;
+     - "`refreshTarget` never called" ⇒ 6 red;
+     - "`AppState` background ignored" ⇒ red;
+     - "no sequence check" ⇒ red: an older resolve that lands late no longer overrides a newer one (`:82`).
+   - `sensor-target-store.test.ts` +1 (the `unreadable` read).
+3. **Finding 3 (HIGH): a dial that lands is reconciled against the state at landing.**
+   - `sensor-recorder.ts:395` and after. When the open resolves, the order is:
+     1. the hold is taken or released by `wantHold(state)`;
+     2. then `resume` if it was dialled for the background and the app is now active, or `suspend` if the reverse;
+     3. then `linkUp` if the link is usable (active, or held).
+   - New tests at `sensor-recorder.test.ts:357` (a), `:385` (c), using a harness barrier that holds a dial open (`holdOpens`/`pendingOpens`) and a leftover queue on disk.
+     - (a) and (c) are red on the round-1 recorder (mutation "no reconcile at landing" ⇒ both red); "no resume at landing" ⇒ (c) red.
+     - (b) `:372`, the dip to the background and back, was **green on the round-1 code in this harness**: I could not reproduce the reviewer's (b) with the fake link. It stays as a guard.
+4. **Finding 4 (HIGH, privacy): only a recording is queued.**
+   - `stepRecorder` (`sensor-recorder.ts:137`) keeps an append only while `recording`, or, once stopped, a batch that STARTED before the stop (`stoppedAt`): what native buffered up to the stop.
+   - Everything else is counted in `notRecording` and never queued.
+   - `stoppedAt` is set by the person's toggle and by a native snapshot that turns recording off.
+   - Test `:320`: not recording ⇒ queue 0; after Stop, the buffered batch is kept and a post-stop one is not; `notRecording` is 2.
+     - Red on the round-1 code (queue 1).
+     - Mutation "no stop boundary" ⇒ red.
+   - Residual: a batch spanning the stop carries up to one native flush of samples after it (its `t0` is before the stop).
+5. **Finding 5 (MEDIUM): the replace is not atomic, so `load` recovers the tmp.**
+   - `sensor-outbox-store.ts:186` `recoverTmp`. When `outbox.json` is absent and `outbox.json.tmp` is a valid current-version file, `load` returns it (`loaded`, `recovered: true`) and finishes the rename.
+   - A newer build's tmp ⇒ `refused` (`memory`), left byte-identical.
+   - An unparsable tmp is a first write cut before any rename ⇒ `absent`.
+   - Tests `sensor-outbox-store.test.ts:50`, `:62`, plus the unparsable case. The first two are red on the round-1 store.
+   - The adapter's doc comment now says the replace is remove-then-move.
+6. **Finding 6 (MEDIUM): the target is resolved only after the removal landed.**
+   - The `sensors` hook is now `{forgetComputer, storeChanged}` (`computer-memory.ts:57`). `forgetComputer` only drops the link.
+   - `removeComputer` calls `storeChanged()` in its `finally`, after the delete (`:127`). `withForgottenRecord` calls it after the forget (`:107`): for a re-pair the store's `add` already landed.
+   - Tests in `computer-memory.test.ts:239` (order `forget → deleted → refresh`) and "a failed delete still resolves". Red on the round-1 `computer-memory.ts` (3 red). Mutation "refresh before the delete" ⇒ red.
+   - The shell test "removing the target with another paired ⇒ the remaining one" covers the other half.
+7. **Finding 7 (MEDIUM): an old target's failed dial reconciles.** `sensor-recorder.ts:433`: on `gen !== linkGen` the rejection now calls `reconcile()`. The verdict is read from the dial's own diagnoser. Test `:400`, red under "no reconcile on the old target's failure".
+8. **Finding 8 (MEDIUM): the four survivors are pinned.**
+
+   | Mutation | Now red in |
+   |---|---|
+   | `refreshTarget` never called | `sensor-shell.test.ts`, 6 red |
+   | `AppState` background ignored | `sensor-shell.test.ts` |
+   | the adapter's `rename` does nothing | `outbox-fs-expo.test.ts`, 3 red |
+   | the late-open guard removed | `sensor-recorder.test.ts:412`: the old computer's link is closed, never adopted |
+
+9. **Finding 9 (LOW): a re-sequencing resync invalidates the writes.**
+   - In `stateOk` (`sensor-uploader.ts:400`), when the target differs from the outbox's (core `resync` re-sequences), `persisted` is cleared. A write in flight is marked `stale` and, when it lands, covers nothing.
+   - Tests `sensor-uploader.test.ts:463` (X at hw 97 → Y, whose write fails → X: 98–100 would have gone out over the disk's old content) and `:497` (an old write landing after the re-sequencing).
+   - Both red on the round-1 uploader. Mutations "resequencing keeps persisted" ⇒ 2 red; "a stale in-flight write counts" ⇒ 1 red.
+10. **Finding 10 (LOW): the wall clock set back.**
+    - `clockBack` (`sensor-uploader.ts:628`) runs before each decision. A future `lastPushAt`/`lastPersistAt` is forgotten, and a future retry is capped at `now + BACKOFF_MAX_MS`.
+    - Test `:516`, 1 h back ⇒ a push 60 s later. Red on the round-1 uploader, and under the mutation.
+    - F-S5-20's clock note is extended by this.
+11. **Finding 11 (LOW): the background flush.**
+    - Leaving the foreground sets `bgFlush`: every change is written as soon as the previous write lands (`:669`), until a write lands with nothing left over.
+    - Test `:531`: a sample that arrives while the transition's write is in flight is written when it lands, not 30 s later. Red on the round-1 code, and under the mutation.
+
+**Gate:** `bun run check` **exit 0**.
+- Typecheck clean; `biome check` 4131 files, no fixes.
+- Tests **30920 pass · 29 skip · 0 fail**: +28 tests since round 2's 30892. The 29 opt-in skips are unchanged.
+- A first run failed lint on one `noAssignInExpressions` in the new shell test, fixed by hand.
+
+**iOS build** (the Swift `protect` signature changed). Logs are in `.tentacle/tmp/mobile-sensors-s5r3/`:
+- `TENTACLE_SENSORS_DEV=1 expo prebuild -p ios --no-install --clean`;
+- `pod install`;
+- `xcodebuild -workspace tentacle.xcworkspace -scheme tentacle -configuration Debug -sdk iphonesimulator ARCHS=arm64 CODE_SIGNING_ALLOWED=NO` with `sim-arch.xcconfig`: **BUILD SUCCEEDED**, 0 `error:`, and no warning from `modules/tentacle-sensors/`.
+
+`bun run test:swift`: 68 tests, 0 failures. Afterwards `apps/mobile/ios` and the DerivedData were deleted.
+
+The e2e gate was not re-run: no screen changed, and the touched native function is not reached by the two flows.
+
+**Unverified (needs the device):** everything on the device, as before. Specifically for this round:
+- real `File.write`/`move` failures, such as a full disk;
+- a real kill inside the native replace;
+- the Keychain before the first unlock;
+- that a background timer fires often enough for the 30 s retries.
+
+**On-device checks for the owner.** None is to be run on the App Store iPhone. Use a second device or a temporary bundle id, prebuilt with `TENTACLE_SENSORS_DEV=1`, together with S6 (Q14).
+- Checks **1–19** as listed, including the battery runs B0 / R60 / R10 / R60-LPM. Pass: `R60 − B0 ≤ 5 %/h`.
+- **11** and **14** are now meaningful: the write is awaited, and the target is re-resolved after the unlock.
+- For 14, also look for `target result=unreadable`, then `target result=resolved`, then `push ok=true`, all without opening the app.
+- **15:** `event=protect` for `sensors/` and for `outbox.json` both read `NSFileProtectionCompleteUntilFirstUserAuthentication excluded=true`, and no DIRECTORY named `outbox.json` exists in the container (Xcode → Devices → Download Container).
+
+**Status:** the task stays in `execution` until the owner's device run is recorded.
+
+*— claude-opus-5-5, 2026-12-27*

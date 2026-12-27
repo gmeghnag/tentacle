@@ -32,7 +32,7 @@ export type FakeCall =
   | { kind: "forget"; sensor: string }
   | { kind: "setRecording"; on: boolean }
   | { kind: "drain" }
-  | { kind: "protect"; uri: string };
+  | { kind: "protect"; uri: string; createDirectory: boolean };
 
 export class FakeSensorPort implements SensorPort {
   readonly calls: FakeCall[] = [];
@@ -87,8 +87,8 @@ export class FakeSensorPort implements SensorPort {
     return out;
   }
 
-  async protect(uri: string): Promise<ProtectResult> {
-    this.calls.push({ kind: "protect", uri });
+  async protect(uri: string, o: { createDirectory: boolean }): Promise<ProtectResult> {
+    this.calls.push({ kind: "protect", uri, createDirectory: o.createDirectory });
     return {
       protection: "NSFileProtectionCompleteUntilFirstUserAuthentication",
       excludedFromBackup: true,

@@ -458,6 +458,96 @@ describe("errors", () => {
   });
 });
 
+// Review — S5 (second reviewer), findings 9, 10, 11.
+describe("second review: stale writes, clock, background flush", () => {
+  test("X → Y → X: a re-sequencing resync invalidates the last landed write (no push before a new one lands)", () => {
+    const u = new U();
+    const hwA = [{ sensor: SENSOR, channel: "hr", seq: 97 }];
+    u.ready(hwA); // computer-a at hw 97, its write landed
+    u.step({ type: "appended", inputs: [hr(1_000), hr(2_000), hr(2_500)] });
+    u.step({ type: "tick" });
+    expect(u.s.persisting).not.toBeNull();
+    u.step({ type: "persisted", ok: true }); // a's write: seqs 98–100 under a
+    expect(u.s.persisted?.target).toBe("computer-a");
+    const toA = u.unread[0];
+    if (toA !== undefined) u.step({ type: "pushErr", gen: toA.gen, kind: "link" });
+    u.unread = [];
+    // To b (re-sequenced above b's hw 50); b's write FAILS.
+    u.step({ type: "target", id: "computer-b" });
+    u.step({ type: "linkUp" });
+    u.step({ type: "stateOk", gen: u.s.gen, acks: [{ sensor: SENSOR, channel: "hr", seq: 50 }] });
+    u.step({ type: "appended", inputs: [hr(3_000)] });
+    u.step({ type: "tick" });
+    if (u.s.persisting !== null) u.step({ type: "persisted", ok: false });
+    // Back to a: re-sequenced again from 0 — the disk still holds a's OLD write.
+    u.step({ type: "target", id: "computer-a" });
+    u.step({ type: "linkUp" });
+    u.unread = [];
+    u.step({ type: "stateOk", gen: u.s.gen, acks: hwA });
+    u.now += 60_000;
+    u.step({ type: "tick" });
+    // 98–100 again, but the 3rd is now b's sample: nothing may go out until a
+    // write naming THIS sequence lands (the old a write covers seq < 101).
+    expect(u.unread).toEqual([]);
+    expect(u.s.persisting).not.toBeNull();
+    u.step({ type: "persisted", ok: true });
+    expect(u.unread[0]?.params.batches.map((b) => b.seq)).toEqual([98, 99, 100, 101]);
+  });
+
+  test("a write in flight across a re-sequencing does not count for the new sequence", () => {
+    const u = new U();
+    u.ready();
+    u.step({ type: "appended", inputs: [hr(1_000)] });
+    u.step({ type: "tick" });
+    expect(u.s.persisting).not.toBeNull(); // a's write in flight
+    const toA = u.unread[0];
+    if (toA !== undefined) u.step({ type: "pushErr", gen: toA.gen, kind: "link" });
+    u.step({ type: "target", id: "computer-b" });
+    u.step({ type: "linkUp" });
+    u.step({ type: "stateOk", gen: u.s.gen, acks: [] });
+    u.step({ type: "target", id: "computer-a" });
+    u.step({ type: "linkUp" });
+    u.step({ type: "stateOk", gen: u.s.gen, acks: [] });
+    u.unread = [];
+    u.step({ type: "persisted", ok: true }); // the OLD write lands now
+    expect(u.unread).toEqual([]);
+  });
+
+  test("a phone clock set back an hour does not stop pushes for an hour", () => {
+    const u = new U();
+    u.ready();
+    u.step({ type: "foreground", on: false });
+    u.step({ type: "appended", inputs: [hr(1_000)] });
+    const first = u.land();
+    if (first === undefined) throw new Error("no first push");
+    u.ok(first);
+    u.step({ type: "persisted", ok: true });
+    u.now -= 3_600_000; // the clock goes back
+    u.step({ type: "appended", inputs: [hr(2_000)] });
+    u.now += 60_000;
+    expect(u.land()).toBeDefined();
+  });
+
+  test("samples that arrive while the background write is in flight are written when it lands", () => {
+    const u = new U();
+    u.ready();
+    u.step({ type: "appended", inputs: [hr(500)] });
+    const first = u.land();
+    if (first === undefined) throw new Error("no first push");
+    u.ok(first); // a push just went: the next is a whole interval away
+    u.step({ type: "tick" });
+    if (u.s.persisting !== null) u.step({ type: "persisted", ok: true });
+    u.now += 1_000;
+    u.step({ type: "appended", inputs: [hr(1_000)] });
+    u.step({ type: "foreground", on: false });
+    u.step({ type: "tick" });
+    expect(u.s.persisting).not.toBeNull(); // the background transition's write
+    u.step({ type: "appended", inputs: [hr(2_000)] }); // arrives meanwhile
+    const cmds = u.step({ type: "persisted", ok: true });
+    expect(u.has(cmds, "persist")).toBe(true); // at once, not 30 s later
+  });
+});
+
 describe("persistence modes (rev 1, finding 3)", () => {
   test("memory: pushes without a write; a 'kill' + reload re-sequences above the daemon's hw", () => {
     const u = new U();

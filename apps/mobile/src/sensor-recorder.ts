@@ -48,6 +48,14 @@ export interface RecorderState {
   readonly stopped: boolean;
   /** When the runtime last had nothing to do (no recording, empty queue). */
   readonly idleSince: number | null;
+  /**
+   * When recording last stopped (null: not since this process started). Off
+   * recording, only a batch that STARTED before it is queued — what native
+   * buffered up to the stop (Review — S5, second reviewer, finding 4).
+   */
+  readonly stoppedAt: number | null;
+  /** Batches streamed while not recording (the live display), never queued. */
+  readonly notRecording: number;
 }
 
 export type RecorderEvent =
@@ -68,6 +76,8 @@ export function emptyRecorder(target: string | null = null): RecorderState {
     background: false,
     stopped: false,
     idleSince: null,
+    stoppedAt: null,
+    notRecording: 0,
   };
 }
 
@@ -113,17 +123,31 @@ export function stepRecorder(
       const r = stepBridge(s.bridge, event.event, now);
       s = { ...s, bridge: r.state };
       if (event.event.type === "state") {
-        s = { ...s, recording: event.event.recording, background: event.event.background };
+        const recording = event.event.recording;
+        s = {
+          ...s,
+          recording,
+          background: event.event.background,
+          stoppedAt: s.recording && !recording ? now : s.stoppedAt,
+        };
       }
       commands.push(...r.commands);
-      if (r.appends.length > 0) up({ type: "appended", inputs: r.appends });
+      // Only a recording is queued (umbrella Design 1): native also streams a
+      // paired strap while the app is active, for the live display.
+      const kept = r.appends.filter(
+        (a) => s.recording || (s.stoppedAt !== null && a.t0 <= s.stoppedAt),
+      );
+      if (kept.length < r.appends.length) {
+        s = { ...s, notRecording: s.notRecording + (r.appends.length - kept.length) };
+      }
+      if (kept.length > 0) up({ type: "appended", inputs: kept });
       const sources = pairedSources(s.bridge);
       if (!sameSources(sources, s.uploader.sources)) up({ type: "sources", sources });
       break;
     }
     case "recording":
       if (event.on !== s.recording) {
-        s = { ...s, recording: event.on };
+        s = { ...s, recording: event.on, stoppedAt: event.on ? s.stoppedAt : now };
         commands.push({ type: "setRecording", on: event.on });
       }
       break;
@@ -367,40 +391,59 @@ export function createSensorRecorder(deps: SensorRecorderDeps): SensorRecorder {
       if (target === null) return;
       opening = true;
       const gen = linkGen;
-      void deps.openLink(target, { hold: wantHold(state), background: !active, diagnosis }).then(
-        (opened) => {
-          opening = false;
-          if (gen !== linkGen || disposed || state.uploader.target !== target) {
-            opened.release?.();
-            void opened.link.close().catch(() => {});
+      // What the dial was asked for; the state may change before it lands.
+      const dialedBackground = !active;
+      const dialDiagnosis = diagnosis;
+      void deps
+        .openLink(target, { hold: wantHold(state), background: dialedBackground, diagnosis })
+        .then(
+          (opened) => {
+            opening = false;
+            if (gen !== linkGen || disposed || state.uploader.target !== target) {
+              opened.release?.();
+              void opened.link.close().catch(() => {});
+              reconcile();
+              return;
+            }
+            link = opened.link;
+            release = opened.release;
+            openBackoff = OPEN_BACKOFF_MIN_MS;
+            unsubscribe = opened.link.onStatus((s) => onStatus(gen, s));
+            // Reconcile the open against the state NOW, not at the dial
+            // (Review — S5, second reviewer, finding 3): the person may have
+            // tapped record, locked, or opened the app meanwhile, and
+            // `onStatus` reports only changes, so a missed `linkUp` never comes.
+            // The hold first, then suspend/resume (open ⇒ hold ⇒ suspend).
+            if (wantHold(state) && release === null) release = link.holdWhile();
+            if (!wantHold(state) && release !== null) releaseHold();
+            if (active && dialedBackground) link.resume();
+            else if (!active && !dialedBackground) link.suspend();
+            log("open", { ok: true, held: release !== null, background: !active });
+            // `openComputer` resolved after `initialize`: the link is up now,
+            // unless it is suspended with no hold (its socket is closed).
+            if (active || release !== null) up({ type: "linkUp" });
+            else reconcile();
+          },
+          () => {
+            opening = false;
+            log("open", { ok: false, verdict: dialDiagnosis.current() });
+            if (disposed) return;
+            // An older target's dial failed: the current one still needs its
+            // own (Review — S5, second reviewer, finding 7).
+            if (gen !== linkGen) {
+              reconcile();
+              return;
+            }
+            if (dialDiagnosis.current() === "revoked") {
+              up({ type: "stopped", revoked: true });
+              return;
+            }
+            const jitter = 0.8 + 0.4 * random();
+            openRetryAt = now() + Math.round(openBackoff * jitter);
+            openBackoff = Math.min(OPEN_BACKOFF_MAX_MS, openBackoff * 2);
             reconcile();
-            return;
-          }
-          log("open", { ok: true, held: opened.release !== null, background: !active });
-          link = opened.link;
-          release = opened.release;
-          openBackoff = OPEN_BACKOFF_MIN_MS;
-          unsubscribe = opened.link.onStatus((s) => onStatus(gen, s));
-          // `openComputer` resolved after `initialize`: the link is up now.
-          // A background open is suspended right after the hold, so only a
-          // HELD background link counts as up.
-          if (active || release !== null) up({ type: "linkUp" });
-          else reconcile();
-        },
-        () => {
-          opening = false;
-          log("open", { ok: false, verdict: diagnosis.current() });
-          if (gen !== linkGen || disposed) return;
-          if (diagnosis.current() === "revoked") {
-            up({ type: "stopped", revoked: true });
-            return;
-          }
-          const jitter = 0.8 + 0.4 * random();
-          openRetryAt = now() + Math.round(openBackoff * jitter);
-          openBackoff = Math.min(OPEN_BACKOFF_MAX_MS, openBackoff * 2);
-          reconcile();
-        },
-      );
+          },
+        );
       return;
     }
     // A live link: the hold follows the state.
@@ -457,7 +500,7 @@ export function createSensorRecorder(deps: SensorRecorderDeps): SensorRecorder {
 
   return {
     async start() {
-      await deps.port.protect(deps.dir).then(
+      await deps.port.protect(deps.dir, { createDirectory: true }).then(
         (r) => log("protect", { protection: r.protection, excluded: r.excludedFromBackup }),
         () => log("protect", { ok: false }),
       );

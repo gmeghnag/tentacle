@@ -8,6 +8,7 @@
  * - skip the release on stop → "stop ⇒ released ⇒ the next background closes the socket".
  */
 import { describe, expect, test } from "bun:test";
+import { append, emptyOutbox, resync } from "@tentacle/core";
 import type { SensorPushParams, SensorPushResult, SensorStateResult } from "@tentacle/protocol";
 import type { DuplexChannel } from "@tentacle/transport";
 import { until } from "../../../packages/client/test/support/fakes.ts";
@@ -15,7 +16,11 @@ import type { ComputerLink } from "../src/connection.ts";
 import { createForegroundGate } from "../src/foreground-gate.ts";
 import { openSensorLink } from "../src/sensor-link.ts";
 import type { SensorSnapshot } from "../src/sensor-native.ts";
-import { createSensorOutboxStore, sensorOutboxPaths } from "../src/sensor-outbox-store.ts";
+import {
+  createSensorOutboxStore,
+  sensorOutboxPaths,
+  serializeSensorOutbox,
+} from "../src/sensor-outbox-store.ts";
 import { createSensorRecorder } from "../src/sensor-recorder.ts";
 import { FakeSensorPort, SNAPSHOT, STRAP, batch, batches } from "./fake-sensor-port.ts";
 import { memoryFs } from "./sensor-memory-fs.ts";
@@ -71,12 +76,20 @@ class FakeDaemon {
   }
 }
 
-function harness(snapshot: SensorSnapshot = PAIRED, active = true, lockedLoads = 0) {
+function harness(
+  snapshot: SensorSnapshot = PAIRED,
+  active = true,
+  lockedLoads = 0,
+  files: Record<string, string> = {},
+) {
   const port = new FakeSensorPort([], snapshot);
-  const fs = memoryFs();
+  const fs = memoryFs(files);
+  /** Dials held until the test lets them land (or fail), oldest first. */
+  const pendingOpens: { id: string; land: () => void; fail: () => void }[] = [];
+  let holdOpens = false;
   const real = createSensorOutboxStore(fs, ROOT, {
     afterWrite: async (path) => {
-      await port.protect(path);
+      await port.protect(path, { createDirectory: false });
     },
   });
   let locked = lockedLoads;
@@ -109,6 +122,11 @@ function harness(snapshot: SensorSnapshot = PAIRED, active = true, lockedLoads =
       openSensorLink({} as never, {} as never, {
         ...options,
         open: async () => {
+          if (holdOpens) {
+            await new Promise<void>((land, fail) =>
+              pendingOpens.push({ id, land, fail: () => fail(new Error("unreachable")) }),
+            );
+          }
           const gate = createForegroundGate(async () => channel(`c${dials++}`, closed));
           await gate.dial();
           log.push(`open ${id}`);
@@ -142,7 +160,21 @@ function harness(snapshot: SensorSnapshot = PAIRED, active = true, lockedLoads =
         },
       }),
   });
-  return { port, fs, recorder, log, events, loads, closed, daemon, dials: () => dials };
+  return {
+    port,
+    fs,
+    recorder,
+    log,
+    events,
+    loads,
+    closed,
+    daemon,
+    dials: () => dials,
+    pendingOpens,
+    holdOpens: () => {
+      holdOpens = true;
+    },
+  };
 }
 
 describe("sensor recorder", () => {
@@ -218,13 +250,17 @@ describe("sensor recorder", () => {
   test("protect runs on the directory at start and after each landed write", async () => {
     const h = harness();
     await h.recorder.start();
-    expect(h.port.calls[0]).toEqual({ kind: "protect", uri: PATHS.dir });
+    expect(h.port.calls[0]).toEqual({ kind: "protect", uri: PATHS.dir, createDirectory: true });
     h.recorder.setTarget("computer-a");
     h.recorder.setRecording(true);
     h.port.push(batches([batch()]));
     h.port.run();
     await until(() => h.daemon.pushed.length > 0);
-    expect(h.port.calls).toContainEqual({ kind: "protect", uri: PATHS.state });
+    expect(h.port.calls).toContainEqual({
+      kind: "protect",
+      uri: PATHS.state,
+      createDirectory: false,
+    });
     expect(h.fs.files.has(PATHS.state)).toBe(true);
     // Persist before push: the pushed seq was on disk first.
     expect(h.daemon.pushed[0]?.batches.map((b) => b.seq)).toEqual([0]);
@@ -277,6 +313,119 @@ describe("sensor recorder", () => {
     // Logged once for the locked spell, then the landed load names the tries.
     expect(h.events.filter((e) => e.startsWith("load ")).length).toBe(2);
     expect(h.events.some((e) => e.includes('"lockedTries":3'))).toBe(true);
+  });
+
+  // Review — S5 (second reviewer), finding 4: native streams a paired strap
+  // whenever the app is active (the live display); only a RECORDING is queued.
+  test("not recording ⇒ nothing queued or pushed; after Stop only what native buffered before it", async () => {
+    const h = harness();
+    await h.recorder.start();
+    h.recorder.setTarget("computer-a");
+    h.port.push(batches([batch()]));
+    h.port.run();
+    expect(h.recorder.view().queued).toBe(0);
+    h.recorder.setRecording(true);
+    h.port.push(batches([batch({ t0: 20_000 })]));
+    h.port.run();
+    await until(() => h.daemon.pushed.length === 1);
+    h.recorder.setRecording(false);
+    // Buffered by native before the stop, delivered after it: kept.
+    h.port.push(batches([batch({ t0: 30_000 })]));
+    // Sampled after the stop: not a recording.
+    h.port.push(batches([batch({ t0: Date.now() + 60_000 })]));
+    h.port.run();
+    // Queued (the next push is a cadence away): only the buffered one.
+    const queued = h.recorder.state().uploader.outbox.entries.map((e) => e.batch.t0);
+    expect(queued).toEqual([30_000]);
+    expect(h.recorder.state().notRecording).toBe(2);
+  });
+
+  // ── Review — S5 (second reviewer), findings 3, 7, 8: the time while a dial
+  // is in flight. The open must be reconciled against the state when it LANDS.
+
+  /** A queue left over from an earlier run: the runtime dials at start. */
+  const leftover = () => {
+    let o = append(
+      emptyOutbox(),
+      { sensor: STRAP, channel: "hr", t0: Date.now() - 5_000, dt: [0], v: [140] },
+      Date.now(),
+    ).state;
+    o = resync(o, [], "computer-a");
+    return { [PATHS.state]: serializeSensorOutbox(o) };
+  };
+
+  test("(a) record + lock while a leftover queue dials ⇒ held, suspended, and pushing", async () => {
+    const h = harness(PAIRED, true, 0, leftover());
+    h.holdOpens();
+    await h.recorder.start();
+    h.recorder.setTarget("computer-a");
+    await until(() => h.pendingOpens.length === 1);
+    h.recorder.setRecording(true);
+    h.recorder.setActive(false);
+    h.pendingOpens[0]?.land();
+    await until(() => h.daemon.pushed.length > 0);
+    expect(h.log).toContain("hold");
+    expect(h.log.indexOf("suspend")).toBeGreaterThan(h.log.indexOf("hold"));
+    expect(h.closed).toEqual([]); // the held socket survived the suspend
+  });
+
+  test("(b) a short dip to the background during the dial ⇒ the link is used when it lands", async () => {
+    const h = harness(PAIRED, true, 0, leftover());
+    h.holdOpens();
+    await h.recorder.start();
+    h.recorder.setTarget("computer-a");
+    await until(() => h.pendingOpens.length === 1);
+    h.recorder.setActive(false);
+    h.recorder.setActive(true);
+    h.pendingOpens[0]?.land();
+    await until(() => h.daemon.pushed.length > 0);
+    expect(h.recorder.view().phase).not.toBe("offline");
+  });
+
+  test("(c) a dial started in the background, the app opened before it lands ⇒ resumed, not left suspended", async () => {
+    const h = harness(PAIRED, false, 0, leftover());
+    h.holdOpens();
+    await h.recorder.start();
+    h.recorder.setTarget("computer-a");
+    await until(() => h.pendingOpens.length === 1);
+    h.recorder.setActive(true);
+    h.pendingOpens[0]?.land();
+    await until(() => h.daemon.pushed.length > 0);
+    // Opened for the background (suspended at once), then resumed for the app.
+    const suspend = h.log.lastIndexOf("suspend");
+    expect(suspend).toBeGreaterThan(-1);
+    expect(h.log.lastIndexOf("resume")).toBeGreaterThan(suspend);
+  });
+
+  test("a target change while the old dial fails ⇒ the new target is dialled (finding 7)", async () => {
+    const h = harness(PAIRED, true, 0, leftover());
+    h.holdOpens();
+    await h.recorder.start();
+    h.recorder.setTarget("computer-a");
+    await until(() => h.pendingOpens.length === 1);
+    h.recorder.setTarget("computer-b");
+    h.pendingOpens[0]?.fail();
+    await until(() => h.pendingOpens.length === 2);
+    expect(h.pendingOpens[1]?.id).toBe("computer-b");
+  });
+
+  test("a target change while the old dial lands ⇒ the old link is closed, never adopted (finding 8)", async () => {
+    const h = harness(PAIRED, true, 0, leftover());
+    h.holdOpens();
+    await h.recorder.start();
+    h.recorder.setTarget("computer-a");
+    await until(() => h.pendingOpens.length === 1);
+    h.recorder.setTarget("computer-b");
+    h.pendingOpens[0]?.land();
+    await until(() => h.log.includes("close computer-a"));
+    await until(() => h.pendingOpens.length === 2);
+    h.pendingOpens[1]?.land();
+    await until(() => h.daemon.pushed.length > 0);
+    expect(h.log.filter((l) => l.startsWith("open "))).toEqual([
+      "open computer-a",
+      "open computer-b",
+    ]);
+    expect(h.log.indexOf("close computer-a")).toBeLessThan(h.log.indexOf("open computer-b"));
   });
 
   test("dispose releases the hold", async () => {

@@ -316,7 +316,7 @@ function phone(
     recorder: createSensorRecorder({
       port,
       store: createSensorOutboxStore(fs, "file:///doc", {
-        afterWrite: (u) => port.protect(u).then(() => {}),
+        afterWrite: (u) => port.protect(u, { createDirectory: false }).then(() => {}),
       }),
       dir: sensorOutboxPaths("file:///doc").dir,
       active,

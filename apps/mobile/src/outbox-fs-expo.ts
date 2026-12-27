@@ -16,7 +16,8 @@
  *   one — the store's tmp+rename still protects every write).
  * - **Atomic replace** is the STORE's rule, expressed with this port:
  *   `write(tmp)` then `rename(tmp, state)`. `rename` here is `move` with
- *   `overwrite: true`, which is the closest one-step replace the module offers.
+ *   `overwrite: true`, the closest replace the module offers — natively a
+ *   remove then a move, so NOT atomic: between the two only the tmp exists.
  */
 import { Directory, File, Paths } from "expo-file-system";
 import type { OutboxFs } from "./outbox-store.ts";
@@ -48,10 +49,17 @@ export function createExpoOutboxFs(): OutboxFs {
       // `create` with `intermediates`: a fresh install has no `outbox/` yet, and
       // the store's tmp file lives beside the state file.
       file.create({ intermediates: true, overwrite: true });
-      file.write(text);
+      // AWAITED: expo-file-system 58's `write` is an `AsyncFunction` — the
+      // bytes land later and a failure rejects. Dropping the promise made every
+      // write "succeed" before (or without) landing (Review — S5, second
+      // reviewer, finding 1).
+      await file.write(text);
     },
     async rename(from, to) {
-      new File(from).move(new File(to), { overwrite: true });
+      // AWAITED, like `write`. Not atomic: `overwrite` is remove-then-move
+      // natively, so a reader must recover `<state>.tmp` when the state file is
+      // absent (the sensor store does: `sensor-outbox-store.ts` `load`).
+      await new File(from).move(new File(to), { overwrite: true });
     },
     async remove(path) {
       const file = new File(path);

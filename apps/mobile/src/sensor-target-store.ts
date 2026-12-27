@@ -18,6 +18,12 @@ export const SENSOR_TARGET_VERSION = 1;
 export interface SensorTargetRead {
   readonly chosen: string | null;
   readonly writable: boolean;
+  /**
+   * The Keychain could not be read at all (before the first unlock): "unknown",
+   * NOT "none chosen" — the caller keeps its target and reads again later
+   * (Review — S5, second reviewer, finding 2).
+   */
+  readonly unreadable?: true;
 }
 
 export interface SensorTargetStore {
@@ -51,8 +57,10 @@ export function createSensorTargetStore(deps: {
       try {
         raw = await deps.kv.get(SENSOR_TARGET_KEY);
       } catch {
+        // Writes stay refused until a read succeeds (the record may be a
+        // newer build's); the read reports `unreadable`, not "none chosen".
         preserved = true;
-        return { chosen: null, writable: false };
+        return { chosen: null, writable: false, unreadable: true };
       }
       const read = parse(raw);
       preserved = !read.writable;

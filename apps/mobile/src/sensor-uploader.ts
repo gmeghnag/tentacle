@@ -119,7 +119,14 @@ export interface UploaderState {
   readonly persisting: null | {
     readonly nextSeq: Readonly<Record<string, number>>;
     readonly target?: string;
+    /** A re-sequencing resync ran while it was in flight: it covers nothing now. */
+    readonly stale?: true;
   };
+  /**
+   * Left the foreground: write every change promptly until a write lands with
+   * nothing left over (Review — S5, second reviewer, finding 11).
+   */
+  readonly bgFlush: boolean;
   /** The outbox changed since the last write was REQUESTED. */
   readonly dirty: boolean;
   readonly lastPersistAt: number;
@@ -210,6 +217,7 @@ export function emptyUploader(target: string | null = null): UploaderState {
     budget: SENSOR_PUSH_MAX_BYTES,
     maxBatches: SENSOR_PUSH_MAX_BATCHES,
     foreground: true,
+    bgFlush: false,
     fast: false,
     sources: [],
     lastOkAt: null,
@@ -385,8 +393,19 @@ export function stepUploader(
     }
     case "stateOk": {
       if (event.gen !== s.gen || s.inFlight?.kind !== "state" || s.target === null) break;
+      // A resync to another target RE-SEQUENCES (core `resync`): the last
+      // landed write — and one in flight — describe the old numbering, so
+      // nothing is sendable until a write of the new one lands (Review — S5,
+      // second reviewer, finding 9: X → Y → X reused seqs over other content).
+      const resequenced = s.outbox.target !== s.target;
       s = {
         ...s,
+        ...(resequenced
+          ? {
+              persisted: null,
+              persisting: s.persisting === null ? null : { ...s.persisting, stale: true },
+            }
+          : {}),
         outbox: resync(s.outbox, event.acks, s.target),
         synced: true,
         inFlight: null,
@@ -433,7 +452,20 @@ export function stepUploader(
       const covered = s.persisting;
       s = { ...s, persisting: null };
       if (event.ok && covered !== null) {
-        s = { ...s, persisted: covered, lastPersistAt: now, persistRetryAt: 0 };
+        s = {
+          ...s,
+          ...(covered.stale === true
+            ? {}
+            : {
+                persisted: {
+                  nextSeq: covered.nextSeq,
+                  ...(covered.target !== undefined ? { target: covered.target } : {}),
+                },
+              }),
+          lastPersistAt: now,
+          persistRetryAt: 0,
+          bgFlush: s.bgFlush && s.dirty,
+        };
       } else if (!event.ok) {
         out.push({ type: "note", note: { kind: "not-saved" } });
         s = { ...s, dirty: true, notSaved: s.notSaved + 1, persistRetryAt: now + s.backoffMs };
@@ -442,9 +474,9 @@ export function stepUploader(
     }
     case "foreground": {
       const leaving = s.foreground && !event.on;
-      s = { ...s, foreground: event.on };
-      // The background transition writes what is queued (iOS may kill us next).
-      if (leaving && s.dirty) s = { ...s, lastPersistAt: Number.NEGATIVE_INFINITY };
+      // The background transition writes what is queued (iOS may kill us
+      // next), and keeps writing promptly until it has caught up.
+      s = { ...s, foreground: event.on, bgFlush: event.on ? false : s.bgFlush || leaving };
       break;
     }
     case "fast":
@@ -587,9 +619,28 @@ function pushInterval(s: UploaderState): number {
   return s.foreground || s.fast ? PUSH_INTERVAL_ACTIVE_MS : PUSH_INTERVAL_BACKGROUND_MS;
 }
 
+/**
+ * The wall clock went BACK (the person, or a network time fix): a stamp in the
+ * future would hold pushes and writes for as long as the jump (Review — S5,
+ * second reviewer, finding 10). A future "last" stamp is forgotten; a future
+ * retry is capped at the longest backoff from now.
+ */
+function clockBack(s: UploaderState, now: number): UploaderState {
+  const cap = now + BACKOFF_MAX_MS;
+  if (s.lastPushAt <= now && s.lastPersistAt <= now && s.retryAt <= cap && s.persistRetryAt <= cap)
+    return s;
+  return {
+    ...s,
+    lastPushAt: s.lastPushAt > now ? Number.NEGATIVE_INFINITY : s.lastPushAt,
+    lastPersistAt: s.lastPersistAt > now ? Number.NEGATIVE_INFINITY : s.lastPersistAt,
+    retryAt: Math.min(s.retryAt, cap),
+    persistRetryAt: Math.min(s.persistRetryAt, cap),
+  };
+}
+
 /** What is due now, and when to wake next. */
 function decide(state: UploaderState, now: number, out: UploaderCommand[]): UploaderState {
-  let s = state;
+  let s = clockBack(state, now);
   const wakes: number[] = [];
   const connected =
     s.target !== null && s.linkUp && s.halted === null && s.persistence !== "loading";
@@ -615,7 +666,7 @@ function decide(state: UploaderState, now: number, out: UploaderCommand[]): Uplo
   if (s.persistence === "durable" && s.dirty && s.persisting === null) {
     const wantForPush =
       canPush && pushDue(s) && sendable(s).entries.length < s.outbox.entries.length;
-    const periodic = now >= s.lastPersistAt + PERSIST_INTERVAL_MS;
+    const periodic = s.bgFlush || now >= s.lastPersistAt + PERSIST_INTERVAL_MS;
     if ((wantForPush || periodic) && now >= s.persistRetryAt) {
       const aged = expire(s.outbox, now, {
         maxAgeMs: RETAIN_MAX_AGE_MS,
