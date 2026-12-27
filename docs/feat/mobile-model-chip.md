@@ -1,6 +1,6 @@
 # feat/mobile-model-chip — The model as a filled pill next to «+» in the phone composer
 
-> **Status:** execution (live use on the phone pending)
+> **Status:** done (owner OK after trying it on the phone, 2026-12-27)
 > **Branch:** `feat/mobile-model-chip`
 > **Size:** M · **Blast:** contained (mobile UI; no protocol, daemon or persistence change) · **Suited:** Sonnet executes; standard in-context Review
 > **Changelog:** `changelog.d/mobile-model-chip.changed.md` (one bullet: the model moves from the session header to a pill in the composer)
@@ -160,6 +160,10 @@ Red before green (§9): the new tests are written first against the missing modu
 **Gate:** `bun run typecheck` and `bun run lint` green; `bun run check` green (typecheck incl. apps/mobile, lint, 30947 pass, 0 fail). Flow 55b: FAIL once (sheet not opened, drift above), then PASS on the M1 (62 s). One unrelated flaky test (`model/streamChunked … leading edge`, a 200 ms timing test) failed in the first full run and passes alone (`bun test packages/transport` 453 pass).
 
 **Live use on the real target:** not done — no physical device (rule); the simulator run above is the only end-to-end use. The task stays in `execution` until the owner tries it on the phone.
+
+**Live use, 2026-12-27:** a Release side app («tentacle dev», `so.tentacle.app.dev`, built on the M1 from `d59b1da80`) was installed on the owner's iPhone next to the App Store app. The owner tried it and gave the OK to merge («ok poi procedere al merge del bottone»). He did not report what he tried in detail.
+
+*— claude-opus-5-5 (orchestrator), 2026-12-27*
 
 ## Plan review
 
