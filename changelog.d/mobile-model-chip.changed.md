@@ -1,0 +1,1 @@
+- **The model is now a pill next to «+» in the phone composer.** Tap it to switch model (the same picker as before); when the session's model is fixed it is dimmed and says so. The session header now shows only the title and the working folder.

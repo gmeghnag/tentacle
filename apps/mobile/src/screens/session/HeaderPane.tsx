@@ -7,7 +7,7 @@
 import { type JSX, memo } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
 import { askBanner } from "../../ask-park.ts";
-import { chatStatus, titleLabel } from "../../chat-header.ts";
+import { chatStatus, headerSubtitle, titleLabel } from "../../chat-header.ts";
 import { PERF } from "../../perf-probe.ts";
 import type { SessionStore } from "../../session-store.ts";
 import type { SessionView } from "../../session-view.ts";
@@ -67,6 +67,7 @@ export const HeaderPane = memo(function HeaderPane({
   PERF.pane("header");
   const slice = useSlice(store, "header");
   const view = slice.view;
+  const subtitle = headerSubtitle(view.headerFolder);
   const status = chatStatus({
     phase: slice.status.phase,
     link: slice.link,
@@ -137,45 +138,31 @@ export const HeaderPane = memo(function HeaderPane({
           </>
         }
         subtitle={
-          view.headerFolder === null && view.headerModel === null ? undefined : (
-            // `<folder> · <model>` (docs/feat/mobile-header-status.md): no status
-            // word — the state is the dot before the title. Tap → Session info,
-            // which shows the full path.
+          subtitle.visible ? (
+            // The working folder only (docs/feat/mobile-model-chip.md): the model is
+            // the composer's pill. No status word — the state is the dot before the
+            // title. Tap → Session info, which shows the full path.
             <Pressable
               testID="session-header-status"
               style={styles.headerLines}
               accessibilityRole="button"
-              accessibilityLabel={[view.headerFolder?.path, view.headerModel]
-                .filter((part) => part !== undefined && part !== null)
-                .join(", ")}
+              accessibilityLabel={subtitle.a11y}
               accessibilityHint="Opens Session info"
               onPress={() => actions.current.openInfo()}
             >
               <View style={styles.status}>
-                {view.headerFolder === null ? null : (
-                  <Text
-                    testID="session-header-folder"
-                    maxFontSizeMultiplier={DENSE_FONT_SCALE}
-                    numberOfLines={1}
-                    ellipsizeMode="middle"
-                    style={[styles.headerFolder, { color: palette.sec }]}
-                  >
-                    {view.headerFolder.label}
-                  </Text>
-                )}
-                {view.headerModel === null ? null : (
-                  <Text
-                    testID="session-header-model"
-                    maxFontSizeMultiplier={DENSE_FONT_SCALE}
-                    numberOfLines={1}
-                    style={[typography.caption, styles.headerModel, { color: palette.sec }]}
-                  >
-                    {view.headerFolder === null ? view.headerModel : `· ${view.headerModel}`}
-                  </Text>
-                )}
+                <Text
+                  testID="session-header-folder"
+                  maxFontSizeMultiplier={DENSE_FONT_SCALE}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                  style={[styles.headerFolder, { color: palette.sec }]}
+                >
+                  {subtitle.label}
+                </Text>
               </View>
             </Pressable>
-          )
+          ) : undefined
         }
       />
       {slice.desktop === null ? null : (
@@ -230,6 +217,5 @@ const styles = StyleSheet.create({
   headerLines: { alignItems: "center", gap: 4, maxWidth: "100%" },
   // The MODEL gives way first (a far larger shrink factor); the folder then
   // middle-ellipsizes, so its last component stays (owner addendum).
-  headerModel: { flexShrink: 100 },
   headerFolder: { fontFamily: MONO, fontSize: 11, lineHeight: 16, flexShrink: 1 },
 });

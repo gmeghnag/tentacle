@@ -149,3 +149,23 @@ export interface RingHalfRotation {
 export function ringHalfRotation(arcs: RingArcs): RingHalfRotation {
   return { right: 315 + arcs.rightDeg, left: 135 + arcs.leftDeg };
 }
+
+export interface HeaderSubtitle {
+  readonly visible: boolean;
+  readonly label: string;
+  /** The raw path, for VoiceOver. */
+  readonly a11y: string;
+}
+
+/**
+ * The header's subtitle: the working folder only. The model moved to the
+ * composer's pill (docs/feat/mobile-model-chip.md); `headerModel` stays in the
+ * view for the sub-agent hub, never here.
+ */
+export function headerSubtitle(
+  folder: { readonly label: string; readonly path: string } | null,
+): HeaderSubtitle {
+  return folder === null
+    ? { visible: false, label: "", a11y: "" }
+    : { visible: true, label: folder.label, a11y: folder.path };
+}

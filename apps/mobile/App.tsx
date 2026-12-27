@@ -43,6 +43,7 @@ import {
   useState,
 } from "react";
 import {
+  AccessibilityInfo,
   ActivityIndicator,
   Alert,
   AppState,
@@ -2352,6 +2353,8 @@ function SessionRoute({
         project: RECORDS.get(computerId)?.name ?? "",
         // docs/feat/live-video-hd.md: the live view's «Qualità» choice (global).
         liveQuality: LIVE_QUALITY,
+        // The locked model pill's toast, said aloud (docs/feat/mobile-model-chip.md).
+        announce: (text) => AccessibilityInfo.announceForAccessibility(text),
         ...(cwd === undefined ? {} : { cwd }),
         // This phone's own label, for an ask's "also asked on" note never naming
         // the device it is shown on (docs/feat/session-auto-accept.md D7): the

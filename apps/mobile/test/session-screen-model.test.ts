@@ -37,6 +37,8 @@ interface Options {
   readonly models?: (wait: boolean) => Promise<ModelsResult>;
   readonly setModel?: (name: ModelPick) => Promise<SetModelResult>;
   readonly noModels?: boolean;
+  readonly announce?: (text: string) => void;
+  readonly toastMs?: number;
 }
 
 async function settle(): Promise<void> {
@@ -103,6 +105,8 @@ async function harness(options: Options = {}) {
     broker: new PermissionBroker(undefined, { holdUntilSet: true }),
     now: () => 1,
     info: () => port,
+    ...(options.announce === undefined ? {} : { announce: options.announce }),
+    ...(options.toastMs === undefined ? {} : { toastMs: options.toastMs }),
   });
   await screen.open();
   await settle();
@@ -265,5 +269,53 @@ describe("the Model row and sheet", () => {
     const { screen } = await harness({ models: () => Promise.reject(new Error("offline")) });
     await screen.openModels();
     expect(screen.state().modelSheet?.error).toBe("Could not list the models: offline");
+  });
+});
+
+describe("the composer's model pill (docs/feat/mobile-model-chip.md)", () => {
+  test("switchable: the view says the model in use, unlocked; a tap opens the Model sheet", async () => {
+    const { screen } = await harness();
+    expect(screen.state().view.modelChip).toMatchObject({
+      visible: true,
+      locked: false,
+      name: "claude-sonnet-4-5",
+    });
+    await screen.tapModelChip();
+    expect(screen.state().modelSheet).not.toBeNull();
+    expect(screen.state().view.modelToast).toBeNull();
+  });
+
+  test("locked (a handle without `models`): dimmed, a tap raises the toast and NEVER a sheet; it is announced", async () => {
+    const said: string[] = [];
+    const { screen } = await harness({
+      noModels: true,
+      announce: (t) => said.push(t),
+      toastMs: 20,
+    });
+    expect(screen.state().view.modelChip.locked).toBe(true);
+    await screen.tapModelChip();
+    expect(screen.state().modelSheet).toBeNull();
+    expect(screen.state().view.modelToast).toBe("Model is set by this session");
+    expect(said).toEqual(["Model is set by this session"]);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(screen.state().view.modelToast).toBeNull();
+  });
+
+  test("a repeat tap restarts the one timer; dispose clears it", async () => {
+    const { screen } = await harness({ noModels: true, toastMs: 40 });
+    await screen.tapModelChip();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await screen.tapModelChip();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(screen.state().view.modelToast).not.toBeNull();
+    screen.dispose();
+    expect(screen.state().view.modelToast).toBeNull();
+  });
+
+  test("the pill follows a landed switch", async () => {
+    const { screen } = await harness();
+    await screen.openModels();
+    await screen.chooseModel(rowKey(screen, "fast"));
+    expect(screen.state().view.modelChip.name).toBe("claude-haiku-4-5");
   });
 });

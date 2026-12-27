@@ -36,13 +36,15 @@
  * `composer-compact` (the resting row is on screen).
  */
 import { type ComponentRef, type JSX, useEffect, useRef, useState } from "react";
-import { Animated, Easing, Pressable, StyleSheet, View } from "react-native";
+import { Animated, Easing, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
 import { composerShape } from "../composer-shape.ts";
 import type { SendSlot } from "../composer.ts";
 import type { MicButton } from "../dictation.ts";
+import { type ModelChipView, modelChipMaxWidth } from "../model-chip.ts";
 import { COMPOSER_HALO_MS, COMPOSER_TRANSCRIBE_TURN_MS } from "../motion.ts";
 import { type Palette, radius, shadow, typography } from "../theme.ts";
 import { Icon } from "./Icon.tsx";
+import { ModelChip } from "./ModelChip.tsx";
 import { Text, TextInput } from "./Text.tsx";
 import { animateNextLayout } from "./animate.ts";
 import { useReduceMotion } from "./chart/ChartAppear.tsx";
@@ -76,6 +78,9 @@ export interface ComposerProps {
   readonly onMic: () => void;
   /** Beside the mic: "0:07" while recording, "…" while transcribing (`voiceComposerView`). */
   readonly micCaption?: string | undefined;
+  /** The model pill right of «+» (docs/feat/mobile-model-chip.md); absent = none. */
+  readonly modelChip?: ModelChipView;
+  readonly onModelChip?: () => void;
   /**
    * The field's `key`: a new value REMOUNTS it, so an emptied multiline field
    * measures its height from scratch instead of keeping the sent text's
@@ -209,6 +214,8 @@ export function Composer({
   mic,
   onMic,
   micCaption,
+  modelChip,
+  onModelChip,
   fieldKey,
   focus: focusOnMount = false,
   focusKey = 0,
@@ -245,6 +252,11 @@ export function Composer({
     placeholder,
   });
   const compact = view.shape === "compact";
+  const { width: windowWidth } = useWindowDimensions();
+  // The «+» + pill cluster's measured width: the compact input starts after it.
+  const [clusterWidth, setClusterWidth] = useState(0);
+  const chipShown = modelChip?.visible === true;
+  const chipExtra = compact && chipShown ? Math.max(0, clusterWidth - PLUS_HIT) : 0;
   // The shape changes on the person's own tap (focus / blur) and on a mic tap
   // from the resting row: the app's one layout animation (D6).
   const shapeChange = (): void => animateNextLayout(reduceMotion);
@@ -277,6 +289,7 @@ export function Composer({
               typography.body,
               styles.input,
               compact ? styles.inputCompact : styles.inputOpen,
+              compact && chipExtra > 0 ? { marginLeft: INPUT_LEFT + chipExtra } : null,
               { color: palette.label },
             ]}
             value={draft}
@@ -300,23 +313,40 @@ export function Composer({
               setFocus({ key: fieldKey, on: false });
             }}
           />
-          <Pressable
-            testID="composer-photo"
-            accessibilityRole="button"
-            accessibilityLabel="Add a photo or a file"
-            disabled={!editable}
-            onPress={onPhoto}
-            style={[styles.hit, compact ? styles.plusCompact : null]}
+          {/* «+» and the model pill: ONE leading cluster in BOTH shapes (only its
+              style switches, never its parent), so the TextInput stays the first
+              child. Compact: absolute at the row's left; open: in flow. */}
+          <View
+            testID="composer-leading"
+            onLayout={(event) => setClusterWidth(event.nativeEvent.layout.width)}
+            style={compact ? styles.clusterCompact : styles.cluster}
           >
-            <View style={[styles.circle, { backgroundColor: palette.accentSoft }]}>
-              <Icon
-                name="plus"
-                color={editable ? palette.accent : palette.sec}
-                size={20}
-                weight="light"
+            <Pressable
+              testID="composer-photo"
+              accessibilityRole="button"
+              accessibilityLabel="Add a photo or a file"
+              disabled={!editable}
+              onPress={onPhoto}
+              style={[styles.hit, compact ? styles.plusInCluster : null]}
+            >
+              <View style={[styles.circle, { backgroundColor: palette.accentSoft }]}>
+                <Icon
+                  name="plus"
+                  color={editable ? palette.accent : palette.sec}
+                  size={20}
+                  weight="light"
+                />
+              </View>
+            </Pressable>
+            {modelChip === undefined || onModelChip === undefined ? null : (
+              <ModelChip
+                palette={palette}
+                view={modelChip}
+                maxWidth={modelChipMaxWidth(windowWidth, compact ? "compact" : "open")}
+                onPress={onModelChip}
               />
-            </View>
-          </Pressable>
+            )}
+          </View>
           {/* In flow it is the spacer that pushes the cluster right; on the
               compact row it must ADD nothing — `display: none` is skipped by
               Yoga, gaps included (a 0-width spacer would still take two). */}
@@ -453,6 +483,10 @@ export function Composer({
   );
 }
 
+/** The «+» target's width, and where the compact input starts without a pill. */
+const PLUS_HIT = 44;
+const INPUT_LEFT = 38;
+
 const styles = StyleSheet.create({
   bar: { paddingHorizontal: 12, paddingTop: 8 },
   field: {
@@ -498,7 +532,18 @@ const styles = StyleSheet.create({
   },
   // The `+` out of flow at the row's left, its 44 pt target centred on the line
   // (`top: -4`; `marginVertical: 0` undoes `hit`'s, which applies to offsets).
-  plusCompact: { position: "absolute", left: 2, top: -4, marginVertical: 0 },
+  plusInCluster: { marginVertical: 0 },
+  // «+» and the pill as one leading cluster (docs/feat/mobile-model-chip.md).
+  cluster: { flexDirection: "row", alignItems: "center", gap: 4 },
+  clusterCompact: {
+    position: "absolute",
+    left: 2,
+    top: -4,
+    height: 44,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
   // Yoga skips it entirely, so it adds no `gap` either (a 0-width spacer would).
   spacerCompact: { display: "none" },
   // `nowrap` is load-bearing (fix/qa-2611): `body` wraps, and after an open → compact
