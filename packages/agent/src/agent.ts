@@ -71,7 +71,19 @@ import {
   voiceReasoning,
   withSpokenLine,
 } from "@tentacle/core";
-import { type LoopContextStage, TRUNCATION_REASK_NOTE, runLoop } from "@tentacle/kernel";
+import {
+  CANCELLED_TOOL_NOTE,
+  type ToolRun as KernelToolRun,
+  type LoopContextStage,
+  type Prepared,
+  type RoundOutcome,
+  TRUNCATION_REASK_NOTE,
+  TURN_STOPPED_INTERRUPTED_NOTE,
+  parseCallArguments as parseArguments,
+  runLoop,
+  runRound,
+  timed as timedRun,
+} from "@tentacle/kernel";
 import {
   CONTEXT_RESET_TOOL_NAME,
   SKILL_TOOL_NAME,
@@ -129,7 +141,6 @@ import {
   renderEnvironmentBlock,
   withEnvironment,
 } from "./environment-prompt.ts";
-import { EventQueue } from "./event-queue.ts";
 import { type AskHooksTrust, type HookRunner, hookNote } from "./hooks.ts";
 import { ModelRoundTrace } from "./model-trace.ts";
 import { projectOldImages } from "./old-images.ts";
@@ -143,16 +154,7 @@ import {
 } from "./prune.ts";
 import { type ResultTransform, applyResultTransforms } from "./result-pipeline.ts";
 import { suspendedCalls } from "./resume.ts";
-import {
-  type CallState,
-  type ExecutionMode,
-  classOf,
-  dependencies,
-  nextRunnable,
-  planRound,
-  spawnDependencies,
-  spawnKindOf,
-} from "./round-plan.ts";
+import { type ExecutionMode, spawnKindOf } from "./round-plan.ts";
 import { createSavedImages, saveImages, withSavedImageLines } from "./saved-images.ts";
 import type { SessionGrants } from "./session-grants.ts";
 import { EMPTY_SKILL_LISTING, type SkillListing, userRescanListing } from "./session-skills.ts";
@@ -300,21 +302,8 @@ const SPAWN_TOOL_NAME = "agent_task";
 export const CONTEXT_COUNT_TIMEOUT_MS = COUNT_TOKENS_CAP_MS;
 // The loop's bounds (empty nudges, hook continues, leak / truncation re-asks)
 // moved with it to `@tentacle/kernel` `loop.ts` (docs/feat/tentacle-devkit.md S2a).
-/** Result recorded for a tool call skipped because the user cancelled mid-round,
- * so the assistant's `toolCalls` stay answered in the history. */
-const CANCELLED_TOOL_NOTE = "Cancelled by the user before this tool ran.";
-
-/**
- * A call the turn's unexpected stop (a throw, or a consumer that stopped at a
- * yield) reached before it started: certainly not run (`authorizeCall` never
- * runs a tool). Error-phrased, like every synthesized answer — never read as a
- * success (docs/feat/history-validity-invariant.md, Part B).
- */
-const TURN_STOPPED_NOT_RUN_NOTE =
-  "Not run: the turn stopped unexpectedly before this call started. Ask again if it is still needed.";
-/** A call that had started when the turn stopped unexpectedly: it may have run. */
-const TURN_STOPPED_INTERRUPTED_NOTE =
-  "Interrupted: the turn stopped unexpectedly after this tool started; its result was not recorded. It may have completed — check before retrying.";
+// The round executor's notes (cancelled before running; a turn stopped
+// unexpectedly) moved with it to `@tentacle/kernel` `executor.ts` (S2b).
 
 /**
  * A finished call's history message. A spill rides with it, so a resume or a
@@ -401,10 +390,7 @@ function imageCheck(ref: AttachmentRef): { ref: AttachmentRef } | { error: strin
 }
 
 /** A tool run's outcome: `durationMs` is set iff the tool (or the skill read) actually ran. */
-interface ToolRun {
-  readonly result: ToolResult;
-  readonly durationMs?: number;
-}
+type ToolRun = KernelToolRun<ToolResult>;
 
 /** The last user message's text, for `turn_start` hooks ("" if none). */
 /**
@@ -948,9 +934,6 @@ export interface AgentConfig {
   readonly toolOutput?: ToolOutputSink;
 }
 
-/** What `runToolCalls` reports to the loop: an accepted context reset ran. */
-type RoundOutcome = "context_reset" | undefined;
-
 /** How the recovery ladder left a round (docs/feat/context-recovery-ladder.md). */
 type LadderOutcome =
   | {
@@ -972,19 +955,6 @@ interface RoundHooks {
    */
   readonly capabilities?: SessionCapabilities | undefined;
 }
-
-/** What a group's phase 2 runs under: its lane's cap and dependency rule. */
-interface GroupRule {
-  readonly cap: number;
-  dependencies(
-    calls: readonly { readonly tool: Tool | undefined; readonly input: unknown }[],
-  ): number[][];
-}
-
-/** An item of a group's queue: a call's live progress, or a call's settled run. */
-type GroupItem =
-  | { readonly kind: "event"; readonly event: AgentEvent }
-  | { readonly kind: "done"; readonly index: number; readonly run: ToolRun };
 
 /**
  * `work`'s outcome, unless `signal` aborts first: then reject with its reason
@@ -2710,483 +2680,63 @@ export class Agent {
   }
 
   /**
-   * Run one round's tool calls, group by group (`planRound`, by
-   * `toolExecution` and `subagentExecution`; absent = sequential, every call
-   * alone). A call alone is
-   * authorized and run, and its result pushed and committed before the next
-   * one starts — so a history suspended inside it is "earlier calls answered,
-   * this one and the later ones not" (`suspendedCalls`). A group of several
-   * is `runGroup`. A call reached after an abort is answered as cancelled
-   * without prompting, keeping the round answered.
+   * Run one round's tool calls through the kernel's ONE executor (`runRound`,
+   * docs/feat/tentacle-devkit.md S2b): scheduling by `toolExecution` and
+   * `subagentExecution` (absent = sequential, every call alone), each call
+   * authorized by `authorizeCall` — the `PermissionGate` over the ONE broker —
+   * and its result through the pipeline + spill (`transformResult`). Returns
+   * the kernel's generator itself: no wrapper layer.
    */
-  private async *runToolCalls(
+  private runToolCalls(
     calls: readonly ToolCall[],
     messages: ChatMessage[],
     toolContext: ToolContext,
     signal: AbortSignal | undefined,
     hooks: RoundHooks = {},
   ): AsyncGenerator<AgentEvent, RoundOutcome> {
-    const mode = this.config.toolExecution?.mode ?? "sequential";
-    const maxParallel = this.config.toolExecution?.maxParallel ?? 1;
-    const classes = calls.map((call) =>
-      classOf(this.config.tools.get(call.name), parseArguments(call.arguments)),
-    );
-    const kinds = calls.map((call) =>
-      spawnKindOf(this.config.tools.get(call.name), parseArguments(call.arguments)),
-    );
-    const agents = this.config.subagentExecution;
-    const agentMode = agents?.mode ?? "sequential";
-    // The user's `subagents.maxParallel`, exactly (owner 2026-11-08: no slot probe).
-    const agentCap = agents?.maxParallel ?? 1;
-    const rules: Record<"tools" | "agents", GroupRule> = {
-      tools: {
-        cap: maxParallel,
-        dependencies: (items) =>
-          dependencies(
-            items.map((item) => classOf(item.tool, item.input)),
-            mode,
-          ),
-      },
-      agents: {
-        cap: agentCap,
-        dependencies: (items) =>
-          spawnDependencies(
-            items.map((item) => spawnKindOf(item.tool, item.input)),
-            agentMode,
-          ),
-      },
-    };
-    const round = planRound(
-      classes,
-      kinds,
-      { mode, maxParallel },
-      { mode: agentMode, cap: agentCap },
-    );
-    // Part B (docs/feat/history-validity-invariant.md): an abnormal exit (a
-    // throw, or a consumer that stopped at a yield) must never leave the
-    // stored history with an assistant tool call no result answers. Nothing
-    // here yields or awaits — the `finally` below cannot.
-    const owner = messages.findLast(
-      (m) => m.role === "assistant" && (m.toolCalls ?? []).some((c) => c.id === calls[0]?.id),
-    );
-    /** Ids whose `executeCall`/`runPrepared` was invoked: "it may have run". */
-    const started = new Set<string>();
-    /** An alone call's finished message, between its `tool_result` yield and its push. */
-    let inHand: ChatMessage | undefined;
-    /** Set immediately before every normal return. */
-    let settled = false;
-    try {
-      for (const { indexes, lane } of round) {
-        const group = indexes.flatMap((i) => (calls[i] ? [calls[i]] : []));
-        if (group.length > 1) {
-          yield* this.runGroup(group, messages, toolContext, hooks, rules[lane], started);
-          continue;
-        }
-        const call = group[0];
-        if (call === undefined) {
-          continue;
-        }
+    const sessionId = toolContext.sessionId;
+    const now = this.config.now ?? (() => performance.now());
+    return runRound<ChatMessage, AgentEvent, Tool, ToolContext, ToolResult>({
+      calls,
+      messages,
+      signal,
+      toolSignal: toolContext.signal,
+      toolExecution: this.config.toolExecution,
+      agentExecution: this.config.subagentExecution,
+      tool: (name) => this.config.tools.get(name),
+      // The `agent_task` lane: a call that spawns a sub-agent (its tool's `spawnKind`).
+      laneOf: spawnKindOf,
+      context: (call, emit) => ({
+        ...toolContext,
+        emitProgress: (event: ToolProgressEvent) => emit(progressToEvent(call.id, event)),
+        toolCallId: call.id,
+        shapeResult: (result, sig) => this.transformResult(call, result, sig, { sessionId }),
+      }),
+      // AGENTS §7 single broker: the gate over the ONE broker, never a default.
+      authorize: (call, ctx, opts) =>
+        this.authorizeCall(call, ctx, { ...opts, capabilities: hooks.capabilities }),
+      run: (call, args, ctx) => this.config.tools.execute(call.name, args, ctx),
+      span: (phase, work) => timeSpan(this.config.trace, phase, now, work),
+      now: this.config.now,
+      modified: (result, name) => ({ ...result, hook: { action: "modified", name } }),
+      transform: (call, result, sig, input) =>
+        this.transformResult(call, result, sig, { sessionId, input }),
+      reconcile: keepDenialReply,
+      toolMessage,
+      intercept: (call) => {
         const resetConfig = this.config.contextReset;
-        if (
-          call.name === CONTEXT_RESET_TOOL_NAME &&
+        return call.name === CONTEXT_RESET_TOOL_NAME &&
           resetConfig !== undefined &&
           this.config.tools.get(CONTEXT_RESET_TOOL_NAME) !== undefined
-        ) {
-          if (yield* this.runContextReset(call, resetConfig, messages, toolContext, signal)) {
-            // The only call of its message (checked): the round is over.
-            settled = true;
-            return "context_reset";
-          }
-          continue;
-        }
+          ? this.runContextReset(call, resetConfig, messages, toolContext, signal)
+          : undefined;
+      },
+      onCall: () => {
         this.otherCallSinceReset = true;
-        if (signal?.aborted) {
-          // The user cancelled while the previous tool ran (or before this one
-          // could start). It must not start — and must not prompt for
-          // permission either (`authorizeCall` asks). Answer it
-          // synthetically so the assistant's `toolCalls` stay valid in the
-          // history; the next iteration top ends the turn as cancelled.
-          // ONE result for the event and the history, so a reload shows the
-          // same failed step the live row did (docs/fix/mobile-qa-1117.md).
-          const cancelled: ToolResult = { content: CANCELLED_TOOL_NOTE, isError: true };
-          messages.push(toolMessage(call.id, cancelled));
-          yield { type: "tool_result", id: call.id, name: call.name, result: cancelled };
-          yield { type: "history_commit" };
-          continue;
-        }
-        yield { type: "tool_start", id: call.id, name: call.name, arguments: call.arguments };
-        // Interleave the tool's live progress (e.g. a sub-agent's activity) into
-        // our own stream while it runs, then yield the final result.
-        const progress = new EventQueue<AgentEvent>();
-        const ctx: ToolContext = {
-          ...toolContext,
-          emitProgress: (event: ToolProgressEvent) =>
-            progress.push(progressToEvent(call.id, event)),
-          toolCallId: call.id,
-          shapeResult: (result, sig) =>
-            this.transformResult(call, result, sig, { sessionId: toolContext.sessionId }),
-        };
-        const prepared = await this.authorizeCall(call, ctx, {
-          beforeStart: hooks.beforeResumedCall,
-          capabilities: hooks.capabilities,
-        });
-        let run: ToolRun & { input: unknown };
-        if (prepared.kind === "done") {
-          run = prepared;
-        } else if (yield* this.signalRunning(call.id, toolContext.signal)) {
-          // Cancelled in the hop after the signal: never started.
-          run = { result: cancelledResult(), input: prepared.input };
-        } else {
-          started.add(call.id);
-          const resultPromise = this.executeCall(prepared, ctx).finally(() => progress.close());
-          for await (const event of progress.drain()) {
-            yield event;
-          }
-          run = await resultPromise;
-        }
-        const { result: raw, input, durationMs } = run;
-        // After the duration was taken: a transform is harness time, not the tool's.
-        const transformed = await this.transformResult(call, raw, signal, {
-          sessionId: toolContext.sessionId,
-          input,
-        });
-        const result = keepDenialReply(raw, transformed);
-        // In hand across the yield below: a consumer that stops at the
-        // `tool_result` has seen this result, so it must reach the history.
-        const message = toolMessage(call.id, result, durationMs);
-        inHand = message;
-        yield {
-          type: "tool_result",
-          id: call.id,
-          name: call.name,
-          result,
-          ...(durationMs !== undefined ? { durationMs } : {}),
-        };
-        messages.push(message);
-        inHand = undefined;
-        // After the push, not before: the `tool_result` above precedes it.
-        yield { type: "history_commit" };
-      }
-      settled = true;
-      return undefined;
-    } finally {
-      // No yield, no await: synchronous pushes only. The answers are in
-      // `session.messages` before the error reaches either consumer, so both
-      // persist them (`Session.send`'s finally, `drive`'s closeFailedTurn).
-      if (!settled && owner !== undefined && messages.lastIndexOf(owner) !== -1) {
-        if (inHand !== undefined) {
-          // The REAL result, already transformed (redaction/spill applied):
-          // pushing the raw output could leak what a transform hides.
-          messages.push(inHand);
-        }
-        messages.push(
-          ...answerOutstandingCalls(messages, owner, calls, (c) =>
-            started.has(c.id) ? TURN_STOPPED_INTERRUPTED_NOTE : TURN_STOPPED_NOT_RUN_NOTE,
-          ),
-        );
-      }
-    }
-  }
-
-  /**
-   * A group of several calls (docs/feat/parallel-tools.md), in two phases.
-   *
-   * PHASE 1 — authorize, serially, in call order, each ask carrying the
-   * group's head as `groupStart`. A refusal or a cancel is answered at once
-   * (its `tool_result`); nothing is pushed. A call's OWN ask happens only here.
-   *
-   * A sub-agent's ask may be raised in phase 2, while its `agent_task` runs
-   * (docs/feat/parallel-agents.md, the load-bearing assumption). That cannot
-   * break the disk or the replay: such an ask is never resumable and the
-   * group's `inFlight` is durable before any child starts, so a reload never
-   * re-runs the group; and the group's one commit follows every child, so the
-   * cut cannot pass a live ask.
-   *
-   * BETWEEN — if some call may run and no abort: the resumed round's F3 hold
-   * (`beforeResumedCall`), then `beforeRun` with the ids that will run, each
-   * followed by an abort check (aborted → those calls answered cancelled,
-   * none starts).
-   *
-   * PHASE 2 — `beforeRun` landed: the calls run concurrently, each once the
-   * earlier calls its lane's rule makes it wait for (on its EFFECTIVE input)
-   * have settled, at most the lane's cap at a time; results are yielded as they complete and
-   * pushed in call order with ONE commit at the end. Not landed: one at a
-   * time, in call order, a commit after each (never parallel without a
-   * durable record). Either way, a result-processing failure is that call's
-   * error (the turn goes on); a running call is never abandoned.
-   */
-  private async *runGroup(
-    calls: readonly ToolCall[],
-    messages: ChatMessage[],
-    toolContext: ToolContext,
-    hooks: RoundHooks,
-    rule: GroupRule,
-    started: Set<string>,
-  ): AsyncGenerator<AgentEvent, void> {
-    const signal = toolContext.signal;
-    const head = calls[0]?.id;
-    // One queue for the whole group: live progress of every call, and the
-    // completions of phase 2.
-    const queue = new EventQueue<GroupItem>();
-    const answered = new Map<number, ToolRun>();
-    const ready = new Map<number, { prepared: RunPrepared; ctx: ToolContext }>();
-    const answer = (index: number, call: ToolCall, run: ToolRun): AgentEvent => {
-      answered.set(index, run);
-      return {
-        type: "tool_result",
-        id: call.id,
-        name: call.name,
-        result: run.result,
-        ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
-      };
-    };
-    // Part B (docs/feat/history-validity-invariant.md): results the clients
-    // already saw are kept on an abnormal exit, and no call is left
-    // unanswered (the callers' `finally` classifies what this group did not do).
-    const pushed = new Set<number>();
-    let groupSettled = false;
-    try {
-      // PHASE 1.
-      for (const [index, call] of calls.entries()) {
-        this.otherCallSinceReset = true;
-        if (signal.aborted) {
-          yield answer(index, call, { result: cancelledResult() });
-          continue;
-        }
-        yield { type: "tool_start", id: call.id, name: call.name, arguments: call.arguments };
-        const ctx: ToolContext = {
-          ...toolContext,
-          emitProgress: (event: ToolProgressEvent) =>
-            queue.push({ kind: "event", event: progressToEvent(call.id, event) }),
-          toolCallId: call.id,
-          shapeResult: (result, sig) =>
-            this.transformResult(call, result, sig, { sessionId: toolContext.sessionId }),
-        };
-        const prepared = await this.authorizeCall(call, ctx, {
-          ...(head !== undefined ? { groupStart: head } : {}),
-          capabilities: hooks.capabilities,
-        });
-        if (prepared.kind === "done") {
-          yield answer(index, call, await this.finishCall(call, prepared, toolContext));
-          continue;
-        }
-        ready.set(index, { prepared, ctx });
-        yield { type: "tool_phase", id: call.id, phase: "queued" };
-      }
-
-      // BETWEEN.
-      let landed = true;
-      if (ready.size > 0 && !signal.aborted) {
-        await hooks.beforeResumedCall?.(signal);
-        if (!signal.aborted && hooks.beforeRun) {
-          const ids = [...ready.keys()].flatMap((i) => (calls[i] ? [calls[i].id] : []));
-          landed = await hooks.beforeRun(ids, signal);
-        }
-      }
-      if (signal.aborted) {
-        for (const index of ready.keys()) {
-          const call = calls[index];
-          if (call) {
-            yield answer(index, call, { result: cancelledResult() });
-          }
-        }
-        ready.clear();
-      }
-
-      if (!landed) {
-        // One at a time, a commit after each: the first commit clears the
-        // daemon's in-memory in-flight set, after which "the first unanswered
-        // call is the only one that may have started" holds again.
-        for (const [index, call] of calls.entries()) {
-          const entry = ready.get(index);
-          if (entry !== undefined) {
-            if (signal.aborted || (yield* this.signalRunning(call.id, signal))) {
-              yield answer(index, call, { result: cancelledResult() });
-            } else {
-              const settled = this.runPrepared(
-                entry.prepared,
-                entry.ctx,
-                toolContext,
-                started,
-              ).then((run) => {
-                queue.push({ kind: "done", index, run });
-              });
-              yield* this.drainUntilDone(queue, index, (run) => answer(index, call, run));
-              await settled;
-            }
-          }
-          const run = answered.get(index);
-          if (run !== undefined) {
-            messages.push(toolMessage(call.id, run.result, run.durationMs));
-            pushed.add(index);
-            yield { type: "history_commit" };
-          }
-        }
-        queue.close();
-        groupSettled = true;
-        return;
-      }
-
-      // PHASE 2 (landed): concurrent, under the dependency order and the cap.
-      const order = [...ready.keys()];
-      const deps = rule.dependencies(
-        order.map((i) => ({
-          tool: this.config.tools.get(calls[i]?.name ?? ""),
-          input: ready.get(i)?.prepared.input,
-        })),
-      );
-      const states: CallState[] = order.map(() => "pending");
-      let running = 0;
-      while (true) {
-        while (!signal.aborted) {
-          const k = nextRunnable(deps, states, rule.cap);
-          const index = k === undefined ? undefined : order[k];
-          const entry = index === undefined ? undefined : ready.get(index);
-          const call = index === undefined ? undefined : calls[index];
-          if (k === undefined || index === undefined || entry === undefined || call === undefined) {
-            break;
-          }
-          if (yield* this.signalRunning(call.id, signal)) {
-            break; // cancelled in the hop: still pending, answered cancelled below
-          }
-          states[k] = "running";
-          running++;
-          void this.runPrepared(entry.prepared, entry.ctx, toolContext, started).then((run) => {
-            queue.push({ kind: "done", index, run });
-          });
-        }
-        if (signal.aborted) {
-          // Never started: answered cancelled. Running ones are awaited below.
-          for (const [k, state] of states.entries()) {
-            const index = order[k];
-            const call = index === undefined ? undefined : calls[index];
-            if (state === "pending" && index !== undefined && call !== undefined) {
-              states[k] = "settled";
-              yield answer(index, call, { result: cancelledResult() });
-            }
-          }
-        }
-        if (running === 0) {
-          break;
-        }
-        const item = await queue.next();
-        if (item === undefined) {
-          break;
-        }
-        if (item.kind === "event") {
-          yield item.event;
-          continue;
-        }
-        running--;
-        states[order.indexOf(item.index)] = "settled";
-        const call = calls[item.index];
-        if (call) {
-          yield answer(item.index, call, item.run);
-        }
-      }
-      queue.close();
-      for (const [index, call] of calls.entries()) {
-        const run = answered.get(index);
-        if (run !== undefined) {
-          messages.push(toolMessage(call.id, run.result, run.durationMs));
-          pushed.add(index);
-        }
-      }
-      // After every push: the group's results precede it. No ask is pending: every
-      // call settled, so every sub-agent's ask did too.
-      groupSettled = true;
-      yield { type: "history_commit" };
-    } finally {
-      // No yield, no await. A closed queue drops late completions, so a call
-      // still running cannot push after the answers below.
-      queue.close();
-      if (!groupSettled) {
-        for (const [index, call] of calls.entries()) {
-          const run = answered.get(index);
-          if (run !== undefined && !pushed.has(index)) {
-            messages.push(toolMessage(call.id, run.result, run.durationMs));
-          }
-        }
-      }
-    }
-  }
-
-  /**
-   * Tell the stream a call is about to start (`tool_phase` `running`) — the
-   * call starts only when the consumer pulls again, so every frame of the
-   * signal precedes the start (the laptop's exact cut labels rely on it).
-   * Returns whether a cancel landed in that hop (then the call must not start).
-   */
-  private async *signalRunning(
-    id: string,
-    signal: AbortSignal,
-  ): AsyncGenerator<AgentEvent, boolean> {
-    yield { type: "tool_phase", id, phase: "running" };
-    return signal.aborted;
-  }
-
-  /** Yield `queue`'s progress until `index` completes; then yield its answer. */
-  private async *drainUntilDone(
-    queue: EventQueue<GroupItem>,
-    index: number,
-    answer: (run: ToolRun) => AgentEvent,
-  ): AsyncGenerator<AgentEvent, void> {
-    while (true) {
-      const item = await queue.next();
-      if (item === undefined) {
-        return;
-      }
-      if (item.kind === "event") {
-        yield item.event;
-      } else if (item.index === index) {
-        yield answer(item.run);
-        return;
-      }
-    }
-  }
-
-  /** Run an authorized call of a group and process its result: never rejects. */
-  private async runPrepared(
-    prepared: RunPrepared,
-    ctx: ToolContext,
-    toolContext: ToolContext,
-    started: Set<string>,
-  ): Promise<ToolRun> {
-    // First statement, before the await: from here the call may have run.
-    started.add(prepared.call.id);
-    const run = await this.executeCall(prepared, ctx);
-    return this.finishCall(prepared.call, run, toolContext);
-  }
-
-  /**
-   * A group's call's result through the transforms. A throw there is that
-   * call's error result (the rest of the group and the turn go on —
-   * decision 4 of docs/feat/parallel-tools.md); a call alone keeps failing
-   * the turn.
-   */
-  private async finishCall(
-    call: ToolCall,
-    run: ToolRun & { readonly input: unknown },
-    toolContext: ToolContext,
-  ): Promise<ToolRun> {
-    try {
-      const transformed = await this.transformResult(call, run.result, toolContext.signal, {
-        sessionId: toolContext.sessionId,
-        input: run.input,
-      });
-      return {
-        result: keepDenialReply(run.result, transformed),
-        ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
-      };
-    } catch (error) {
-      return {
-        result: {
-          content: `Result processing failed: ${error instanceof Error ? error.message : String(error)}`,
-          isError: true,
-        },
-        ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
-      };
-    }
+      },
+      beforeRun: hooks.beforeRun,
+      beforeResumedCall: hooks.beforeResumedCall,
+    });
   }
 
   /**
@@ -3369,7 +2919,9 @@ export class Agent {
         // a cancel must not wait for it. Only the read is timed, not the transforms.
         run = await unlessAborted(
           (async (): Promise<ToolRun> => {
-            const timed = await this.timed(() => activator.activate(name, toolContext));
+            const timed = await timedRun(this.config.now ?? (() => performance.now()), () =>
+              activator.activate(name, toolContext),
+            );
             return {
               result: await this.transformResult(call, timed.result, signal, {
                 sessionId: toolContext.sessionId,
@@ -3668,17 +3220,6 @@ export class Agent {
   }
 
   /**
-   * Run `work` (a tool's `execute`, a skill read) timed on the monotonic
-   * clock: its integer ms ≥ 0 rides as `durationMs` (docs/fix/tool-duration.md).
-   */
-  private async timed(work: () => Promise<ToolResult>): Promise<ToolRun> {
-    const now = this.config.now ?? (() => performance.now());
-    const start = now();
-    const result = await work();
-    return { result, durationMs: Math.max(0, Math.round(now() - start)) };
-  }
-
-  /**
    * Phase 1 of a call: authorize it (if the tool needs it). `done`: a result
    * without running — cancelled (the abort is checked first, whatever the
    * answer: a request settled by a cancel comes back as a refusal, the
@@ -3700,7 +3241,7 @@ export class Agent {
       readonly beforeStart?: BeforeResumedCall | undefined;
       readonly capabilities?: SessionCapabilities | undefined;
     },
-  ): Promise<Prepared> {
+  ): Promise<Prepared<ToolResult>> {
     const tool = this.config.tools.get(call.name);
     const input = parseArguments(call.arguments);
     // Hidden in the round's snapshot: the model called it from memory of older
@@ -3745,57 +3286,7 @@ export class Agent {
       hookName: outcome.hookName ?? "hook",
     };
   }
-
-  /**
-   * Phase 2 of a call: run an authorized call. Returns the result, the input
-   * it ran with, and the run's `durationMs`: the clock is read only around
-   * `execute` — the prompt wait and the pre-hooks are never tool time. Never
-   * throws (`ToolRegistry.execute` catches everything).
-   */
-  private async executeCall(
-    prepared: RunPrepared,
-    ctx: ToolContext,
-  ): Promise<ToolRun & { input: unknown }> {
-    const { call, args, input, hookName } = prepared;
-    const run = await timeSpan(
-      this.config.trace,
-      `tool:${call.name}`,
-      this.config.now ?? (() => performance.now()),
-      () => this.timed(() => this.config.tools.execute(call.name, args, ctx)),
-    );
-    if (hookName === undefined) {
-      return { ...run, input };
-    }
-    // H4: the history keeps the model's original arguments, so say what ran.
-    const ran = clipText(args, 500);
-    return {
-      result: {
-        ...run.result,
-        content: `[hook] input modified by hook ${hookName}; ran with: ${ran}\n${run.result.content}`,
-        hook: { action: "modified", name: hookName },
-      },
-      ...(run.durationMs !== undefined ? { durationMs: run.durationMs } : {}),
-      input,
-    };
-  }
 }
-
-/** An authorized call, ready to run (`Agent.authorizeCall`). */
-interface RunPrepared {
-  readonly kind: "run";
-  readonly call: ToolCall;
-  /** The argument string it runs with: the model's, or the hook-rewritten input. */
-  readonly args: string;
-  /** The effective input (for the `tool_result` hooks and the scheduler's keys). */
-  readonly input: unknown;
-  /** Set iff a `tool_call` hook rewrote the input (the H4 banner). */
-  readonly hookName?: string;
-}
-
-/** A call's phase-1 outcome: answered without running, or ready to run. */
-type Prepared =
-  | { readonly kind: "done"; readonly result: ToolResult; readonly input: unknown }
-  | RunPrepared;
 
 /** A fresh cancelled result (a call that never started). */
 function cancelledResult(): ToolResult {
@@ -3875,17 +3366,4 @@ function catalogOf(listing: SkillListing): readonly SkillInfo[] {
       modelInvocable: true,
       userInvocable: s.user,
     }));
-}
-
-/** A call's parsed arguments; `{}` when empty or malformed (the registry reports those). */
-function parseArguments(args: string): unknown {
-  try {
-    return args.trim() === "" ? {} : JSON.parse(args);
-  } catch {
-    return {};
-  }
-}
-
-function clipText(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max)}…` : text;
 }

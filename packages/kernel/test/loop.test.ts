@@ -9,7 +9,7 @@
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_MAX_ITERATIONS } from "@tentacle/config";
 import * as core from "@tentacle/core";
-import { minimalExecutor } from "../src/executor-min.ts";
+import { kernelToolRound as minimalExecutor } from "../src/executor.ts";
 import {
   CONTINUE_NUDGE,
   type ChatRequest,
@@ -101,7 +101,9 @@ describe("the plain loop (no hooks)", () => {
       "usage",
       "history_commit",
       "tool_start",
+      "tool_phase",
       "tool_result",
+      "history_commit",
       "text",
       "usage",
       "turn_end",

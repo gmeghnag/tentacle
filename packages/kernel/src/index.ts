@@ -5,7 +5,8 @@
  *
  * S1: the provider contract, the OpenAI-compatible and Anthropic providers,
  * kernel tools. S2a: the round loop (`runLoop`, the one loop tentacle runs too)
- * and an internal `runAgent` over it. Private until S3, which
+ * and an internal `runAgent` over it. S2b: the round executor (`runRound`,
+ * the one executor tentacle runs too). Private until S3, which
  * splits the public façade from the internal surface tentacle uses.
  */
 export * from "./model.ts";
@@ -15,6 +16,9 @@ export * from "./dsml.ts";
 export * from "./tool-call-leak.ts";
 export * from "./stream-cut.ts";
 export * from "./loop.ts";
+export * from "./round-plan.ts";
+export * from "./event-queue.ts";
+export * from "./executor.ts";
 export * from "./providers/sse.ts";
 export * from "./providers/tool-call-stream.ts";
 export * from "./providers/openai.ts";

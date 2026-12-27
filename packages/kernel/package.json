@@ -19,6 +19,7 @@
     "./internal/providers/server-facts": "./src/providers/server-facts.ts",
     "./internal/providers/sse": "./src/providers/sse.ts",
     "./internal/providers/tool-call-stream": "./src/providers/tool-call-stream.ts",
+    "./internal/round-plan": "./src/round-plan.ts",
     "./internal/tool-call-leak": "./src/tool-call-leak.ts"
   },
   "peerDependencies": {

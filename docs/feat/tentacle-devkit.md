@@ -914,7 +914,9 @@ the planner (shared blind spots).
 - **Scope, binding (owner):** OpenAI-compatible + Anthropic APIs, the core loop, vision, tool-call function definitions. Browser, desktop and every accessory feature stay OUT.
 - **One loop:** tentacle itself consumes the kernel (option C), never a fork.
 - **Public name (owner 2026-12-26): `@tentacle-so/devkit`.** The npm `@tentacle` scope is taken (an active npm user named «tentacle», packages modified 2026-11-08); `@tentacle-so` was free on 2026-12-26. The owner creates the npm account and the `@tentacle-so` org himself before S3.
-- **Still open, decided with the owner before the slice that needs it:** the first outside consumer (before S4; the eval's rule), the `0.x` stability promise (before S3).
+- **npm (owner 2026-12-27):** the owner created his npm account and the `tentacle-so` org; the registry confirms the scope exists (no packages yet). Publishing at S3 goes through npm trusted publishing from GitHub Actions (no token), set up with the owner then.
+- **Stability (owner 2026-12-27): `0.x`.** Breaking changes are allowed in minor versions while at `0.x`, always written in the release notes; the stability promise starts at `1.0`. (Decision 3 closed.)
+- **Still open, decided with the owner before the slice that needs it:** the first outside consumer (before S4; the eval's rule); confirm the hook API stays private (`./internal`, decision 4, recommended) at S3.
 
 ## Plan review
 
@@ -1533,3 +1535,172 @@ Owner rule: a core-loop change needs a general harness bench vs main before merg
 | timeouts | 0 | 1 (a model-launched 2400 s optimizer; graded PASS; same task 140 s on rep 2) |
 
 Same-config reference range 34–41/44, so +1 is noise. Summed wall time is higher on B (4531 s vs 1516 s): it sits in a few long tails made of commands the model chose (a deadlocked `go test`, its own optimizer run), not in model time (throughput per request identical; B emitted ~17 % more output tokens in ~16 % fewer turns, sampling variance at temperature 0.6). Per-task medians are equal. Verdict: **NEUTRAL**, merge allowed. The suite does not stress steering, compaction or resume; those stay pinned by the golden traces and the differential fuzz (42 000 seeds, 0 differences).
+
+## Execution — S2b
+
+*— claude-opus-5-5, 2026-12-27*
+
+**As built**
+- `kernel/src/round-plan.ts`, `kernel/src/event-queue.ts`: `git mv` from `agent/src`.
+  `round-plan.ts` no longer imports `@tentacle/core`: it owns `SpawnKind`, `ResourceKey`,
+  `ToolConcurrency` and a structural `ScheduledTool` (`concurrency?`, `spawnKind?`);
+  `core/src/tool.ts` re-exports the three types (one definition). `agent/src/round-plan.ts`
+  is a one-line shim (`@tentacle/kernel/internal/round-plan`, new `exports` entry) so
+  `agent/test/round-plan.test.ts`, `subagent.ts` and `agent/src/index.ts` resolve unchanged.
+- `kernel/src/executor.ts` — the executor moved from `agent.ts` (`runToolCalls`, `runGroup`,
+  `signalRunning`, `drainUntilDone`, `runPrepared`, `finishCall`, `executeCall`, `timed`):
+  `runRound` `:249`, `runGroup` `:434`, `executeCall` `:727`, `timed` `:762`. Hooks on
+  `RoundInput`: `authorize` (absent → the built-in `allowAll` `:201`, chosen ONLY in
+  `authorizeOf` `:626`), `run`, `span`, `now`, `modified` (H4 marker; the banner text is
+  the kernel's), `transform` + sync `reconcile`, `toolMessage`, `context(call, emit)`,
+  `tool`, `laneOf` (default: no agents lane), `intercept` + `onCall`, `beforeRun`,
+  `beforeResumedCall`, `toolExecution` / `agentExecution`. The three notes
+  (`CANCELLED_TOOL_NOTE`, `TURN_STOPPED_*`) and `answerOutstandingCalls` `:794` moved here
+  too; `core/src/history-validity.ts` re-exports the latter. `kernelToolRound` `:211`
+  (the devkit's `runTools` over `KernelTool`s, no authorize → allow-all) replaces
+  `executor-min.ts` (deleted); `run.ts` uses it and maps the executor's events to
+  `RunAgentEvent` (journey assertions unchanged).
+- `agent/src/agent.ts` — `runToolCalls` `:2690` is a plain method returning the kernel
+  generator (no wrapper layer): `authorize` = `authorizeCall` (the `PermissionGate` over
+  the ONE broker, `:2716`), `transform` = `transformResult` (pipeline + spill),
+  `reconcile` = `keepDenialReply`, `laneOf` = `spawnKindOf` `:2708`, `intercept` =
+  `runContextReset` for `context_reset` `:2726`, `onCall` = `otherCallSinceReset`,
+  `span` = `timeSpan(trace, …)`, `run` = `ToolRegistry.execute`. Every hook is a non-async
+  arrow, so each awaited hook is awaited once on the method's own promise (await parity).
+  `runUserSkill` uses the kernel `timed`. Net −560 lines in `agent.ts`.
+
+**Evidence**
+- Goldens: 50/50 byte-identical (incl. `final-report-fresh-capabilities`, gated
+  `agent-task-lane`); `parallel-tools`, `parallel-agents`, `permission`, `round-plan`,
+  `history-validity`, `cli/test/engine-runtime.test.ts` (single broker) green, unchanged.
+- **Mutation (i)** `agent.ts`: `authorize: (call) => allowAll(call)` → 19 red: 15 in
+  `agent/test/permission.test.ts` + 4 in `engine-runtime.test.ts`, incl. «an `ask` tool's
+  permission request is routed through the shared broker» (pod and attach) and «single
+  broker across a reconnect». **Mutation (ii)** `executor.ts` `authorizeOf`: `return allowAll`
+  → the same 19 red. Both reverted (`cmp` against saved copies).
+- **Differential fuzz (applies: it is the executor path).** The S2a fuzz script was not in
+  the tree, so a new one: `.tentacle/tmp/devkit-s2b/fuzz.ts` (gitignored) drives
+  `runMessages` with HEAD's `agent/src` (old executor) vs the working tree, same seeds:
+  4 tools with random concurrency / spawn kind / ask, 1–3 rounds of 1–5 calls (unknown tool,
+  bad JSON), random tool modes (error, throw, progress, a macrotask, microtask delays),
+  all three execution modes × caps, result transform (async, sometimes throwing),
+  allow / deny / deny-with-reply asks, `beforeRun` landed or not, aborts at a run or an ask,
+  consumer early `break`; logs every event, run, ask, `beforeRun` and the final history.
+  **10 000 seeds: identical output** (deterministic: a rerun is byte-equal). Non-vacuity:
+  one extra `await Promise.resolve()` in `runPrepared` → 23 / 2 000 seeds differ.
+- Acceptance 1: `git diff --diff-filter=MDR f038f7086 -- packages/{agent,providers,core,daemon,cli,kernel}/test`
+  = only `kernel/test/loop.test.ts` (see drift 1); no other test touched, none added.
+- Gate: `bun run check` exit 0 — typecheck + lint clean (4118 files), **30815 pass,
+  29 skip (opt-in), 0 fail** (30844 tests, 2167 files).
+
+**Drift (and why)**
+1. `kernel/test/loop.test.ts` changed (3 lines): its import (executor-min is deleted, by
+   plan) → `kernelToolRound`, and the tool-round test now expects the real executor's
+   `tool_phase` and `history_commit`. This branch's own S2a test; unavoidable once
+   `executor-min.ts` goes.
+2. `laneOf` is `(tool, input) => SpawnKind | undefined` (the moved `planRound` keys the
+   agents lane off a spawn kind); tentacle passes `spawnKindOf`.
+3. The executor also needed `onCall`, `reconcile`, `modified`, `span`, `context` — the
+   tentacle bits inside the moved code (`otherCallSinceReset`, `keepDenialReply`, the H4
+   `hook` field, the trace span, `ToolContext`). Sync where the old code was sync; the
+   awaited ones are tentacle's methods themselves (parity, as S2a drift 1).
+4. `answerOutstandingCalls` and the three notes moved into the kernel (Part B is the
+   executor's), re-exported where they were.
+5. With the shim at the old path, git records `round-plan.ts` as a copy + modification
+   rather than a pure rename (`git log --follow` on the kernel file still finds history).
+6. No new test file: the plan's S2b tests are the goldens + the two mutations, so there was
+   no red-first step.
+
+**Unverified:** the harness bench vs `main` (orchestrator, gates the merge). Cross-task
+interleavings outside what the fuzz drives (hooks, sub-agents' own asks, desktop/browser
+tools) rest on the await-parity argument + the full gate.
+
+## Review — S2b
+
+*— claude-opus-5-5 (fresh context; SAME model as the planner and the executor: shared blind spots possible — a different model is still advisable before merge), 2026-12-27 — scope: `80c1f7fd3` only*
+
+**VERDICT: APPROVE** (findings are nits / S3 debt; the harness bench stays the orchestrator's merge gate).
+
+**Gate.** `bun run check`: typecheck + lint clean (4118 files); test run 1 **30814 pass, 29 skip, 1 fail** — `cli/test/desktop-guard-worker-journey.test.tsx` J3 (last guard verdict missing after `dispose`), while another worktree's full gate ran concurrently on this machine; alone 3/3 pass, 8 concurrent copies 8/8 pass, full `bun run test` rerun **30815 pass, 29 skip, 0 fail** (30844 tests, 2167 files). Load flake, not reproduced; no path from the diff to the guard record found.
+
+**Acceptance 1.** `git diff --diff-filter=MDR main -- packages/{agent,providers,core,daemon,cli}/test` = empty. Since `1fb48208`, the only test change is `kernel/test/loop.test.ts` (drift 1: import + `tool_phase`/`history_commit`, the branch's own S2a test — justified). Goldens: no fixture or golden test touched by `80c1f7fd3`, no re-record; 50/50 green.
+
+**Mutations (each reverted, `cmp` byte-identical, `git status` clean).**
+| # | Mutation | Result |
+|---|---|---|
+| i | `agent.ts` `authorize` → kernel `allowAll` | 28 red (permission 15, engine-runtime single broker pod/attach/reconnect, wiring, acp-journey) |
+| ii | `executor.ts` `authorizeOf` → `allowAll` | same 28 red |
+| 3 | drop `laneOf: spawnKindOf` | 9 red (parallel-agents + goldens) |
+| 4 | drop `transform` (pipeline + spill) | 8 red |
+| 5 | drop `reconcile` (`keepDenialReply`) | 1 red |
+| 6 | `intercept` never runs `runContextReset` | 15 red |
+| 7 | `onCall` no-op (`otherCallSinceReset`) | 1 red |
+| 8 | alone call ignores the cancel in the `running` hop | 1 red |
+| 9 | `history_commit` before the push (alone) | 3 red |
+| 10 | Part B `inHand` not pushed | 1 red |
+| 11 | `authorize` hook as `async … await` (one extra tick) | **0 red**, fuzz 0/1000 seeds differ |
+
+**Fuzz.** The executor's `.tentacle/tmp/devkit-s2b/fuzz.ts`, pre-S2b `agent/src` (verified = `1fb48208`'s `agent.ts`) vs HEAD: 1000 seeds byte-identical.
+
+**Attacks tried.** (a) Any other caller of `runRound` without `authorize` in `packages/*/src`, `apps/*/src`: none — only `kernelToolRound` (devkit, by plan). (b) Line-by-line old `runToolCalls`/`runGroup`/`finishCall`/`executeCall` vs kernel: same signals (round `signal` for the abort check and the alone transform, `toolContext.signal` for the hop, group phases, finish), same H4 banner (`hook` via `modified`), same `timed`/`timeSpan` nesting, same Part B finallies — no difference found. (c) Auto-accept: lives in `authorizeCall`/broker, untouched; covered by mutation i/ii. (d) S2a review-2 finding 1 (privacy notice) already fixed in S2a round 3.
+
+**Findings.**
+1. *(nit, test gap)* Await parity at the hook boundary is argued, not pinned: mutation 11 survives the suite and the fuzz. Harmless today (the code adds no tick); a future hook refactor would not be caught.
+2. *(S3 debt)* Two exported `allowAll` of different types — `@tentacle/core` (a `PermissionRequester`) and `@tentacle/kernel` (an authorizer) — and `runRound`/`allowAll`/`kernelToolRound` on the kernel root barrel. S3 must keep them off the public façade (decision 4) and should rename the kernel one (e.g. `authorizeAll`) so an import mix-up cannot read as "the default broker".
+3. *(unverified)* Harness bench vs `main` — orchestrator, gates the merge.
+
+**Executor behaviour.** Execution is accurate: every cited claim checked held (mutation counts differ — 19 vs my 28 — only because I ran two more files, `wiring` and `acp-journey`). Drift is disclosed and justified.
+
+## Review — S2b (second reviewer, Opus 5.6)
+
+*— claude-opus-5-6 (fresh context; a different model from planner, executor and first reviewer — claude-opus-5-5 — but the SAME family), 2026-12-27. Scope: `1fb482080..371561d9f` (one code commit, `80c1f7fd3`; no fix round). Own view, fuzz and mutant list formed before reading «Review — S2b».*
+
+**VERDICT: APPROVE** — no behaviour difference found, no blocking finding. The S2b harness bench vs `main` is not recorded and stays the merge gate.
+
+**Gate.** `bun run check` on the clean HEAD: exit 0, **30815 pass / 29 skip / 0 fail** (30844 tests, 2167 files), typecheck + lint clean.
+
+**Differential fuzz** (new script; `1fb482080`'s `agent/src` vs HEAD's, same seeds, whole ordered log compared: events, requests, asks with their options, hooks, spans, spills, history length at every event, late effects after a `break`). It drives what the executor's fuzz did not: `tool_call` hooks (deny / rewrite / force), `tool_result` hooks, spill to `env` and to the sink, `shapeResult`, `context_reset`, resumed rounds, a tool switched off mid-turn, steers, child asks in phase 2, session grants, duplicate ids, aborts at 12 kinds of point. **40 000 seeds × 2 turns, ~4.25 M log lines: 0 differences** (~13 800 resumed, ~8 200 early `break`s, ~4 400 resets). A first run showed 3; the old code against itself showed the same 3 (my script compared the log while late effects still landed). Fixed, then 0.
+
+**Findings (none blocking)**
+1. **A dropped `authorize` fails open, and only tests notice** (`executor.ts` `RoundInput.authorize?`, `authorizeOf`). Deleting the `authorize:` hook in `agent.ts` passes `tsc` and lint, and every call then runs unasked. Today 56 tests go red, so tentacle is protected; but this is the silent decoupling of AGENTS §7, one deleted line away. Make it REQUIRED in `RoundInput` and let `kernelToolRound` pass `allowAll` explicitly: same behaviour, and the omission becomes a type error. Do it before S3 exposes the seam.
+2. **Group paths no test pins** (`runGroup`; the code is right and the gaps predate S2b, but S3 could break them unseen). Seven mutants survive the agent, kernel, daemon, client and cli tests; the fuzz kills each:
+   - after a cancel in phase 1, the group's next calls are still **asked** (user-visible);
+   - `tool_result` hooks of a group see the model's input, not the rewritten one;
+   - `reconcile` skipped in a group (a redacted denial keeps its structured reply);
+   - `onCall` skipped in a group (`context_reset`'s guard);
+   - no abort check after `beforeRun`;
+   - results pushed twice when the consumer stops during the one-at-a-time fallback;
+   - `shapeResult` given an input other than the call's.
+
+   One test each, at least for the first three.
+3. **`run` must never reject, and a group does not defend itself** (S3 debt). With a rejecting `run`, a call alone fails the turn; a parallel group **hangs forever** plus an unhandled rejection (`void runPrepared(…).then(…)`; reproduced on the kernel alone). Unreachable today: `ToolRegistry.execute` catches, and the devkit never groups. Related and older (S1): `runTool` calls the tool's `validate` outside its `try`, so a throwing validator fails the whole `runAgent` instead of answering the call. Fix both before the executor is public.
+
+**Mutations** (37, in scratch clones, after two first ones in the tree, restored: `git status` clean). 25 killed by the agent + kernel + `engine-runtime` tests, 3 more by the daemon tests (the resumed-call hold), 7 = finding 2. The last 2 survive the fuzz too: `settled` before `"context_reset"` (equivalent: the owner has left the history, so the `finally` does nothing) and the interceptor's "tool registered" check (my fuzz always registers it; read, same as the old code). Those 2 were not run on the daemon / client / cli suites.
+
+**Attacks tried / what holds**
+- Single broker: `authorize` is the same gate over the same requester. Ask requests and options (`toolCallId`, `groupStart`, `origin`) are identical in the fuzz; always-allow-all in the kernel, or no hook, → 56 red each.
+- Auto-accept per ask kind: decided outside this diff (`permission.ts`, daemon); its input, the ask, is unchanged. No `cli` / `daemon` / `client` / `protocol` change.
+- Groups and the `agent_task` lane: order, caps, effective-input dependencies, the `beforeRun` false fallback: identical.
+- Cancel, throw, `break` mid-tool: same answers and notes, real result kept, nothing left unanswered.
+- Persistence order: `history_commit` after the push, one per group; moving either → red.
+- Steering window: `loop.ts` untouched.
+- Unchanged tests: since `1fb482080` only `kernel/test/loop.test.ts` differs (drift 1, justified). No conflict with `main`.
+
+**Executor and first reviewer.** The move is faithful and the record honest. Shared blind spot, the same as in S2a: evidence centred on "the tests stay green", so neither listed the group paths no test covers, and the executor's fuzz left out hooks, resets and resumes.
+
+## Execution — S2b merge gate (harness bench)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-27*
+
+Owner rule 13/12: a core-loop change needs a general harness bench vs main before merge. Run 27/12 05:13–06:52 on the home server's Qwen4 (same sampling as the 13–14/12 runs, INLINECAP 16000), public suite 22 tasks × 2 per arm, interleaved; images sha-checked 22/22 per arm; 0 timeouts / CONTENDED / INFRA.
+
+| /44 | Pass | Median turns | Median out tokens | Median wall | Summed wall |
+|---|---|---|---|---|---|
+| A main-f038f708 | 39 | 13.5 | 9.2k | 19.5 s | 1301 s |
+| B devkit-s2b-33ec0b12 | 38 | 16 | 9.3k | 21.5 s | 2295 s (1636 s without the longest run) |
+
+Flips (n=2): cancel-async-tasks A 2/2, B 0/2 (it flipped the other way on 14/12 and 26/12: a known coin-flip task); db-wal-recovery A 1/2, B 0/2 (known flaky); go-ledgerd A 1/2, B 2/2; password-recovery A 1/2, B 2/2. Reference noise at the same configuration: 34–41 (13/12 39; 14/12 36, 41, 39, 34; 26/12 S2a 38/39). Mean turns are lower in B (18.2 vs 20.8), input tokens 15.2M vs 22.4M; B's summed wall is dominated by two long PASS runs (py-bgraph 659 s, go-ledgerd 408 s), the opposite direction from 26/12.
+
+**Verdict: NEUTRAL** (a 1-pass difference inside the observed noise) → merge.
+
+**Deviation:** after the 27/12 security update and reboot of the home server, the rootless containers' bridge network could no longer reach the host through its internal alias; the bench proxy used the server's LAN address instead, identically for both arms.
