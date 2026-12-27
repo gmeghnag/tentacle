@@ -170,6 +170,12 @@ export interface SensorRecorderDeps {
   ) => void;
   /** The app is in the foreground at start. */
   readonly active: boolean;
+  /**
+   * Retry a `storage-locked` load after this long (Review — S5, finding 3):
+   * a BLE relaunch before the first unlock must not wait for the app to be
+   * opened. Default {@link LOAD_RETRY_MS}.
+   */
+  readonly loadRetryMs?: number;
 }
 
 export interface SensorRecorder {
@@ -179,7 +185,7 @@ export interface SensorRecorder {
   setFast(on: boolean): void;
   /** `AppState`: true = active, false = background. */
   setActive(active: boolean): void;
-  /** Retry a load that failed (`storage-locked`) — called on `active`. */
+  /** Retry a load that failed (`storage-locked`) — also on `active`, and on a timer. */
   retryLoad(): Promise<void>;
   view(): UploaderView;
   /** Test seam: the pure state. */
@@ -187,6 +193,8 @@ export interface SensorRecorder {
   dispose(): Promise<void>;
 }
 
+/** A `storage-locked` load is retried this often until it lands. */
+export const LOAD_RETRY_MS = 30_000;
 const OPEN_BACKOFF_MIN_MS = 2_000;
 const OPEN_BACKOFF_MAX_MS = 60_000;
 
@@ -214,6 +222,9 @@ export function createSensorRecorder(deps: SensorRecorderDeps): SensorRecorder {
   let openRetryAt = 0;
   let wakeTimer: unknown = null;
   let reconcileTimer: unknown = null;
+  let loadTimer: unknown = null;
+  let loadingNow = false;
+  let lockedLoads = 0;
   let offPort: (() => void) | null = null;
 
   const releaseHold = (): void => {
@@ -412,10 +423,26 @@ export function createSensorRecorder(deps: SensorRecorderDeps): SensorRecorder {
   };
 
   const load = async (): Promise<void> => {
-    if (loaded) return;
-    const result = await deps.store.load();
+    if (loaded || loadingNow || disposed) return;
+    if (loadTimer !== null) {
+      timers.clear(loadTimer);
+      loadTimer = null;
+    }
+    loadingNow = true;
+    const result = await deps.store.load().finally(() => {
+      loadingNow = false;
+    });
+    if (disposed || loaded) return;
     if (result.kind === "storage-locked") {
-      log("load", { result: "storage-locked" });
+      // Logged once per locked spell, not on every retry.
+      if (lockedLoads++ === 0) log("load", { result: "storage-locked" });
+      // Before the first unlock (a BLE relaunch after a reboot) nobody may open
+      // the app: retry on a timer, which fires whenever the app is awake for
+      // its BLE deliveries (Review — S5, finding 3).
+      loadTimer = timers.set(() => {
+        loadTimer = null;
+        void load();
+      }, deps.loadRetryMs ?? LOAD_RETRY_MS);
       return;
     }
     loaded = true;
@@ -423,6 +450,7 @@ export function createSensorRecorder(deps: SensorRecorderDeps): SensorRecorder {
       result: result.kind,
       entries: result.outbox.entries.length,
       ...(result.kind === "loaded" ? { invalid: result.invalid } : {}),
+      ...(lockedLoads > 0 ? { lockedTries: lockedLoads } : {}),
     });
     up({ type: "loaded", outbox: result.outbox, persistence: result.persistence });
   };
@@ -476,6 +504,7 @@ export function createSensorRecorder(deps: SensorRecorderDeps): SensorRecorder {
       offPort?.();
       if (wakeTimer !== null) timers.clear(wakeTimer);
       if (reconcileTimer !== null) timers.clear(reconcileTimer);
+      if (loadTimer !== null) timers.clear(loadTimer);
     },
   };
 }

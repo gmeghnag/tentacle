@@ -71,14 +71,29 @@ class FakeDaemon {
   }
 }
 
-function harness(snapshot: SensorSnapshot = PAIRED, active = true) {
+function harness(snapshot: SensorSnapshot = PAIRED, active = true, lockedLoads = 0) {
   const port = new FakeSensorPort([], snapshot);
   const fs = memoryFs();
-  const store = createSensorOutboxStore(fs, ROOT, {
+  const real = createSensorOutboxStore(fs, ROOT, {
     afterWrite: async (path) => {
       await port.protect(path);
     },
   });
+  let locked = lockedLoads;
+  const loads = { count: 0 };
+  // Before the first unlock: the first `lockedLoads` reads are refused.
+  const store: typeof real = {
+    ...real,
+    load: async () => {
+      loads.count++;
+      if (locked > 0) {
+        locked--;
+        return { kind: "storage-locked" };
+      }
+      return real.load();
+    },
+  };
+  const events: string[] = [];
   const log: string[] = [];
   const closed: string[] = [];
   const daemon = new FakeDaemon();
@@ -88,6 +103,8 @@ function harness(snapshot: SensorSnapshot = PAIRED, active = true) {
     store,
     dir: PATHS.dir,
     active,
+    loadRetryMs: 5,
+    log: (event, fields) => events.push(`${event} ${JSON.stringify(fields ?? {})}`),
     openLink: (id, options) =>
       openSensorLink({} as never, {} as never, {
         ...options,
@@ -125,7 +142,7 @@ function harness(snapshot: SensorSnapshot = PAIRED, active = true) {
         },
       }),
   });
-  return { port, fs, recorder, log, closed, daemon, dials: () => dials };
+  return { port, fs, recorder, log, events, loads, closed, daemon, dials: () => dials };
 }
 
 describe("sensor recorder", () => {
@@ -223,6 +240,43 @@ describe("sensor recorder", () => {
     expect(h.log.slice(0, 3)).toEqual(["open computer-a", "hold", "suspend"]);
     expect(h.dials()).toBe(1);
     expect(h.closed).toEqual([]);
+  });
+
+  // Review — S5, finding 2: recording starts on a link that is ALREADY open
+  // (the idle window), so only `reconcile` can take the hold.
+  test("recording restarted on the open idle link ⇒ held again, and the socket survives the background", async () => {
+    const h = harness();
+    await h.recorder.start();
+    h.recorder.setTarget("computer-a");
+    h.recorder.setRecording(true);
+    await until(() => h.log.includes("hold"));
+    h.recorder.setRecording(false);
+    expect(h.log.filter((l) => l === "release")).toHaveLength(1);
+    expect(h.closed).toEqual([]); // foreground, idle window: the link stays
+    h.recorder.setRecording(true);
+    expect(h.log.filter((l) => l === "hold")).toHaveLength(2);
+    expect(h.log.filter((l) => l.startsWith("open "))).toHaveLength(1); // the same link
+    h.recorder.setActive(false);
+    expect(h.closed).toEqual([]);
+  });
+
+  // Review — S5, finding 3: a BLE relaunch after a reboot, before the first
+  // unlock, and the app is never opened — no `setActive(true)` ever comes.
+  test("a storage-locked load is retried in the background until it lands, then the queue uploads", async () => {
+    const h = harness(PAIRED, false, 3);
+    await h.recorder.start();
+    h.recorder.setTarget("computer-a");
+    h.recorder.setRecording(true);
+    h.port.push(batches([batch()]));
+    h.port.run();
+    expect(h.recorder.state().uploader.persistence).toBe("loading");
+    await until(() => h.daemon.pushed.length > 0);
+    expect(h.loads.count).toBe(4);
+    expect(h.recorder.state().uploader.persistence).toBe("durable");
+    expect(h.daemon.pushed[0]?.batches.map((b) => b.seq)).toEqual([0]);
+    // Logged once for the locked spell, then the landed load names the tries.
+    expect(h.events.filter((e) => e.startsWith("load ")).length).toBe(2);
+    expect(h.events.some((e) => e.includes('"lockedTries":3'))).toBe(true);
   });
 
   test("dispose releases the hold", async () => {

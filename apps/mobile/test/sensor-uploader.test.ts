@@ -411,6 +411,40 @@ describe("errors", () => {
     expect(viewOf(u.s).lastOkAt).toBeNull();
   });
 
+  // Review — S5, finding 1: only the generation tells these apart, because the
+  // new target's call of the SAME kind is in flight when the old answer lands.
+  test("a late pushOk for the old target, while the new target's push is in flight, acks nothing", () => {
+    const { u, push: toA } = withPush();
+    u.step({ type: "target", id: "computer-b" });
+    u.step({ type: "linkUp" });
+    u.step({ type: "stateOk", gen: u.s.gen, acks: [] });
+    u.now += 60_000;
+    const toB = u.land();
+    if (toB === undefined) throw new Error("no push to computer-b");
+    expect(toB.gen).not.toBe(toA.gen);
+    expect(u.s.inFlight?.kind).toBe("push");
+    u.ok(toA);
+    expect(viewOf(u.s).queued).toBe(1);
+    expect(viewOf(u.s).lastOkAt).toBeNull();
+    expect(u.s.inFlight?.kind).toBe("push");
+  });
+
+  test("a late stateOk for the old target, while the new target's resync is in flight, applies nothing", () => {
+    const u = new U();
+    u.step({ type: "loaded", outbox: emptyOutbox(), persistence: "durable" });
+    u.step({ type: "appended", inputs: [hr(1_000), hr(2_000)] });
+    u.step({ type: "linkUp" });
+    const oldGen = u.s.gen;
+    u.step({ type: "target", id: "computer-b" });
+    u.step({ type: "linkUp" });
+    expect(u.s.inFlight?.kind).toBe("state");
+    // computer-a's answer: its high-water is above both entries.
+    u.step({ type: "stateOk", gen: oldGen, acks: [{ sensor: SENSOR, channel: "hr", seq: 9 }] });
+    expect(u.s.synced).toBe(false);
+    expect(viewOf(u.s).queued).toBe(2);
+    expect(u.s.outbox.target).toBeUndefined();
+  });
+
   test("expire spans are reported before a write", () => {
     const u = new U();
     u.ready();

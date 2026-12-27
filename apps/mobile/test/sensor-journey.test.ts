@@ -407,6 +407,7 @@ describe("S5 journey: the phone records a run → serve holds it → sensor_read
 
     // 3. The app goes to the background: both links are suspended, as App does.
     main.suspend();
+    const sensorDials = p.ws.dials();
     p.recorder.setActive(false);
 
     // 4. The session's audience: nobody attached, and NOT the phone.
@@ -421,6 +422,9 @@ describe("S5 journey: the phone records a run → serve holds it → sensor_read
     await until(() => hwOf(d) > hwAtSuspend, 15_000);
     await until(() => heldValues(d).length === 180, 15_000);
     expect(d.audience.get(SID)?.clients).toBe(0);
+    // …over the SAME socket: the background dialled nothing (Review — S5,
+    // nit 4 — without it a gate that closes anyway, redialled at once, passes).
+    expect(p.ws.dials()).toBe(sensorDials);
 
     // The model's read.
     const text = await readHr(d);

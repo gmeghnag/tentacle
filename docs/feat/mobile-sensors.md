@@ -1544,3 +1544,44 @@ None is to be run on the App Store iPhone. Use a second device or a temporary bu
 - **15:** on the device, `event=protect` reads `NSFileProtectionCompleteUntilFirstUserAuthentication excluded=true`.
 
 **Executor behaviour:** a faithful build of the plan. The drift was declared, with reasons. The mutation table is honest, and the three survivors were fixed openly. It missed that the generation guards it wrote were left unpinned.
+
+## Execution — S5 round 2
+
+*Answers «Review — S5» (REQUEST-CHANGES). Every finding is fixed. Each new test or assertion was shown red under the reviewer's own mutation, which was then reverted. Scratch copies are in `.tentacle/tmp/mobile-sensors-s5r2/`.*
+
+1. **Finding 1 (MEDIUM): the generation guards are now pinned.** Two tests were added in `apps/mobile/test/sensor-uploader.test.ts`.
+   - `:416` A late `pushOk` for computer-a lands while computer-b's push is in flight. Same kind in flight, so only `gen` tells them apart. Nothing is acked, the queue stays 1, and `lastOkAt` stays null.
+   - `:432` A late `stateOk` from computer-a (hw 9) lands while computer-b's resync is in flight. Nothing is applied: `synced` stays false, the queue stays 2, and `outbox.target` stays unset.
+   - Mutations:
+     - `pushOk` without `event.gen !== s.gen` ⇒ `:416` red (1 fail);
+     - the same for `stateOk` ⇒ `:432` red (1 fail).
+   - The older "a late answer after the target changed" test could not catch either mutation: `inFlight` was null, so the kind check guarded it.
+2. **Finding 2 (LOW): the hold taken in `reconcile` is now pinned.** New test at `apps/mobile/test/sensor-recorder.test.ts:247`. The flow: record, stop, then record again on the link that stays open through the idle window.
+   - Assertions: a second `hold`, still ONE `open`, and the socket survives `setActive(false)`.
+   - Mutation: removing `if (wantHold(state) && release === null) release = link.holdWhile()` ⇒ red.
+3. **Finding 3 (LOW): a `storage-locked` load is now retried on a timer, not only on `active`.**
+   - The fix is in `apps/mobile/src/sensor-recorder.ts:425` (`load`).
+     - After `storage-locked`, the runtime retries every `LOAD_RETRY_MS` = 30 s (`:197`). The delay can be injected as `loadRetryMs`.
+     - A `loadingNow` guard stops two loads running at once, and `dispose` clears the timer.
+   - Logging: `load result=storage-locked` is written once per locked spell. The load that finally lands logs `lockedTries=N`.
+   - Wake-up: on the device the timer fires whenever the app is awake for its BLE deliveries (bluetooth-central). Whether iOS wakes it often enough before the first unlock is owner check 14.
+   - New test at `:265`. The app stays in the background (never `setActive(true)`) and the first 3 loads are locked ⇒ 4 loads, `durable`, seq 0 pushed, 2 `load` log lines.
+   - Red-first: red on the pre-fix recorder (the queue never uploads), and red again with the retry timer removed.
+   - A native protected-data-available event was not added. That would be a Swift change, and the timer covers the case.
+4. **Nit 4: the journey now proves the held socket survived.** `apps/mobile/test/sensor-journey.test.ts:410` and `:427` count the sensor link's dials before `setActive(false)` and require the same count after step 5's pushes land.
+   - Mutation: the gate's `suspend` ignores holds (`if (false && holds > 0)`) ⇒ the load-bearing variant is red. It was green before this change.
+
+**Gate:** `bun run check` exit 0. Typecheck clean; `biome check` 4128 files, no fixes. Tests **30892 pass · 29 skip · 0 fail**: +4 new tests, and the 29 opt-in skips are unchanged.
+
+**iOS build / e2e: not re-run.** This round touches only TypeScript (the recorder and tests): no Swift, no native config, no screen. Round 1's dev build, `test:swift` and the e2e gate (2/2) still stand for the native side.
+
+**Unverified:** as in round 1, everything on the device.
+
+**On-device checks for the owner.** None is to be run on the App Store iPhone. Use a second device or a temporary bundle id, prebuilt with `TENTACLE_SENSORS_DEV=1`, together with S6 (Q14).
+- **1–13:** as in round 1, plus the battery runs B0 / R60 / R10 / R60-LPM. Pass: `R60 − B0 ≤ 5 %/h`.
+- **14 (finding 3):** reboot and do not unlock. Let BLE restoration relaunch the app; the log shows `load result=storage-locked` once. Unlock WITHOUT opening the app. Within about 30 s of the next BLE wake, the log shows `load result=… lockedTries=N` and then `push ok=true`.
+- **15:** on the device, `event=protect` reads `NSFileProtectionCompleteUntilFirstUserAuthentication excluded=true`.
+
+**Status:** stays in `execution` until the owner's device run is recorded.
+
+*— claude-opus-5-5, 2026-12-27*
