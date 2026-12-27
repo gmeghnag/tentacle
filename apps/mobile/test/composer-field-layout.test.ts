@@ -229,15 +229,19 @@ describe("the shape: the component only draws what `composerShape` returns", () 
     // A remounted input never fires `onBlur` for the old one: an unkeyed flag
     // would keep the field open with nothing in it (failure mode, plan §Failure
     // modes). Mutation: drop the key comparison → red.
-    expect(COMPOSER).toContain("focus.key === fieldKey && focus.on");
-    expect(COMPOSER).toContain("setFocus({ key: fieldKey, on: true })");
-    expect(COMPOSER).toContain("setFocus({ key: fieldKey, on: false })");
+    // The key comparison lives in `composer-focus.ts` (tested there); the
+    // component asks it with the CURRENT field key.
+    expect(COMPOSER).toContain("composerFocused(focus, fieldKey)");
+    expect(COMPOSER).toContain("composerFocusReduce(focus, event, fieldKey)");
     expect(COMPOSER).toMatch(/useState \} from "react";/);
   });
 
   test("focus and blur drive it, through the app's ONE layout animation (D6)", () => {
-    expect(COMPOSER).toMatch(/onFocus=\{\(\) => \{[\s\S]*?shapeChange\(\);[\s\S]*?on: true/);
-    expect(COMPOSER).toMatch(/onBlur=\{\(\) => \{[\s\S]*?shapeChange\(\);[\s\S]*?on: false/);
+    // Every focus event goes through `dispatchFocus`, which animates only when the
+    // visible focus changes (a blur held during a pill press does not).
+    expect(COMPOSER).toContain('onFocus={() => dispatchFocus("focus")}');
+    expect(COMPOSER).toContain('onBlur={() => dispatchFocus("blur")}');
+    expect(COMPOSER).toMatch(/focusShouldAnimate\(focus, next, fieldKey\)\) \{\s*shapeChange\(\);/);
     expect(COMPOSER).toContain("const shapeChange = (): void => animateNextLayout(reduceMotion);");
     // Reduce Motion is read here too (the animation is a no-op under it).
     expect(COMPOSER).toContain("const reduceMotion = useReduceMotion() !== false;");
