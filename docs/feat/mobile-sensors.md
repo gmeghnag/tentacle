@@ -1466,3 +1466,81 @@ Review nit (b) applied: every wait is `until`/`poll`, never a sleep.
 **Status:** the task stays in `execution` until the owner's device run is recorded (§10 «Live use before done»).
 
 *— claude-opus-5-5, 2026-12-27*
+
+## Review — S5
+
+*— claude-opus-5-5, 2026-12-27 · fresh context, SAME model as the executor (shared blind spots possible; this load-bearing slice wants a different-model pass too).*
+
+**VERDICT: REQUEST-CHANGES**
+
+The code matches the plan, and the ghost-attachment guard holds. Two of the guards that prevent silent loss have no test (findings 1 and 2). Both fixes are tests only.
+
+**Gate (re-run):** `bun run check` exit 0. Tests: **30888 pass · 29 skip · 0 fail** (2173 files), the same as Execution's numbers. The build claims were checked against the logs in `.tentacle/tmp/mobile-sensors-s5/`:
+- `xcode-dev.log`: `** BUILD SUCCEEDED **`, 0 `error:`, no warning from `tentacle-sensors`;
+- `swift.log`: `Executed 68 tests, with 0 failures`;
+- `e2e.log`: `GATE PASS — 2 passed` (01-shell, 02-session-list).
+
+I did not rebuild the iOS app.
+
+### Findings
+
+1. **MEDIUM — the generation guards against a late answer have no test (silent-loss path).** If the `event.gen !== s.gen` check is removed from `pushOk` (`apps/mobile/src/sensor-uploader.ts`, `case "pushOk"`), `sensor-uploader` + `sensor-recorder` still pass 31/31. The same holds for `stateOk`. The race: `setTarget(Y)` while a push to X is in flight, and X's answer lands just before its link closes. X's acks are then applied to an outbox already re-sequenced for Y. Entries Y never received are trimmed, silently. The code is right; nothing pins it. Add a test: a stale-gen `pushOk`/`stateOk` after a `target` change leaves the queue untouched. Show it red under the mutation.
+2. **LOW — the hold taken by `reconcile` has no test.** Removing `if (wantHold(state) && release === null) release = link.holdWhile()` (`sensor-recorder.ts`, `reconcile`) leaves `sensor-recorder` 9/9 and the journey green. The open-time hold (`sensor-link.ts`) covers the journey path. The uncovered case: recording starts while the link is already open (the idle window or a queued backlog). That link has no hold, so the next background closes its socket. Add a recorder test: link open → `setRecording(true)` → `holdWhile` called once.
+3. **LOW — a `storage-locked` load is retried only on `setActive(true)`** (`sensor-recorder.ts` `setActive`, `sensor-recorder-expo.ts`). Case: BLE restoration relaunches the app after a reboot, before the first unlock, and the user never opens the app. The runtime then stays `loading`: no push, no write, and the pre-load queue expires after 24 h. The loss is reported (`dropped`), not silent, but the run never uploads. Retry `load` on the uploader's tick or on protected-data-available. At least state it in Notes and add an owner check.
+4. **NIT — the journey's step 5 says "the held socket survived", but the test does not prove it.** With the gate mutated so that `suspend` ignores holds (it closes anyway), the journey stays green. `holds > 0` lets the redial through at once, so pushes still land. The gate unit tests do pin it (3 red under this mutation). Either count the sensor link's sockets in the journey, or reword the comment.
+
+### Mutations I ran (each reverted; the tree was clean after each)
+
+| Mutation | Result |
+|---|---|
+| The main link takes an untimed hold on `suspend` (the ghost attachment) | journey load-bearing **red** (`clients === 0` times out) |
+| No hold at either site (`sensor-link.ts` + recorder) | journey **red** (`hwOf > hwAtSuspend` times out) |
+| Only the open-time hold removed / only the reconcile hold removed | journey green (each site covers the other) → finding 2 |
+| `suspend` ignores holds | gate tests red 3; journey green → finding 4 |
+| Skip persist-before-push (`sendable` returns everything) | uploader red 3 |
+| `resync` always re-sequences | outbox + uploader red 2 |
+| A remote `InvalidParams` drops the entry | uploader red 2 |
+| Releasing the hold does not close the socket | gate + `notification-answer` red 3 |
+| `linkUp` keeps the `unsupported` halt | uploader red 2 |
+| No timeout budget halving | uploader red 1 |
+| No gen check on `pushOk` / `stateOk` | **green** → finding 1 |
+
+### Attacks tried
+
+- **The ghost attachment.** The gate is per `openComputer`. Only the sensor link takes `holdWhile`. Main links take only the bounded `hold(ms)`. The sensor link's narrow type has no `client`, and the journey's frame tap shows only `initialize` / `sensor/push` / `sensor/state`. The ghost mutation is red. **Holds.**
+- **No silent loss.**
+  - Holds: persist-before-push; a remote refusal keeps the entry; the daemon acks rejected batches (`sensor-store.ts:143-214`), so a rejected entry is never resent in a loop; `expire` reports what it drops.
+  - Gaps: findings 1 and 3.
+  - Also checked: a link `stopped` that is not a revoke (only `VersionMismatch` on a phone; `gone` exists only for pods) halts `error` until the app relaunches or the target changes. Loud, acceptable.
+- **File protection vs locked upload.**
+  - `protect` runs after the rename and sets class C + backup exclusion. On the simulator the journey readback shows `NSFileProtectionCompleteUntilFirstUserAuthentication`, and the dev build logs `none` (no Data Protection there).
+  - The class actually in force on a device is a device check.
+  - A locked write that fails is `persist ok=false`, so nothing is pushed: no seq is reused.
+- **N-1.** No protocol diff in S5, and the compat steps touch only named methods. An older `serve` answers `MethodNotFound`, and the uploader goes `unsupported` with the queue kept (journey test). **Holds.**
+- **Journey red on main.** On `3b183f237` the new modules do not exist, so the file fails at import. The meaningful red is by mutation: no hold, or the ghost hold → red (above). **Holds.**
+- **Regressions elsewhere.**
+  - `notification-answer` tests are green unchanged.
+  - `App.tsx`: `dialDeps` is shared, and the main link keeps `diagnoserFor(id)`.
+  - `forgetComputer` closes the sensor link.
+  - The e2e gate passed 2/2.
+  - The only change to the main links' behaviour is the bounded `hold(ms)` across `suspend` (planned, #8).
+
+### Premise table (sample)
+
+| Cite | Verdict |
+|---|---|
+| `foreground-gate.ts` `suspend` keeps `current` while `holds > 0`; last release while suspended closes | TRUE |
+| `connection.ts:577` `holdWhile` → `gate.holdWhile()` | TRUE |
+| `outbox.ts` `append` keeps `...state` (target survives) | TRUE |
+| `nextPush` always takes the first entry | TRUE |
+| `link-machine.ts:98-110` terminal reasons (`unauthorized`/`gone`/`VersionMismatch`) | TRUE |
+| Build/Swift/e2e logs as claimed | TRUE |
+
+### On-device checks for the owner
+
+None is to be run on the App Store iPhone. Use a second device or a temporary bundle id. They run together with S6 (Q14):
+- the plan's 1–13 stand as written;
+- **14** (finding 3): reboot the phone and do not unlock it; let BLE restoration relaunch the app. The log shows `load result=storage-locked`. After the unlock, WITHOUT opening the app, check whether pushes resume.
+- **15:** on the device, `event=protect` reads `NSFileProtectionCompleteUntilFirstUserAuthentication excluded=true`.
+
+**Executor behaviour:** a faithful build of the plan. The drift was declared, with reasons. The mutation table is honest, and the three survivors were fixed openly. It missed that the generation guards it wrote were left unpinned.
