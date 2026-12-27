@@ -147,3 +147,28 @@ Red before green (§9): the new tests are written first against the missing modu
 **Attacks tried.** (a) Another consumer of the removed field → found (1). (b) Compact-row geometry against the `Composer.tsx` styles → found (2). (c) No-remount rule → at risk under one reading of (2), otherwise holds. (d) Failure modes table (no model, switch fails, lands, locked, turn running) → consistent with `modelOf()`/`switched`/`modelRefusal`; nothing found. (e) Protocol/persistence/§7 → untouched, blast `contained` is right. (f) Test non-vacuity → the planned `chipPress` mutation and the red header test are adequate once (1) is settled.
 
 **Executor behaviour (planner).** Honest about the two wire/i18n gaps and cites lines accurately; missed the second consumer of `headerModel` and the absolute-«+» layout, both visible with one `rg`/read of `Composer.tsx` styles.
+
+## Plan review round 2
+
+*— claude-sonnet-5-5, 2026-12-27 (fresh context, static; same model family as the planner, so shared blind spots are possible)*
+
+**VERDICT: APPROVE** (with the three nits below, to be handled by the executor; none changes the design)
+
+**Findings 1–8 verified:**
+1. `headerModel` kept for the hub: FIXED. Consumers re-checked (`SessionScreen.tsx:1056,1068`, `session-store.ts:79`, tests at `session-screen-model.test.ts:153,211`, `profile-picker.test.ts:200,223` all exist). `session-store.test.ts:366-373` enumerates every `view.*` key and every fact, so the planned new entries are enforced, not just hoped for.
+2. Compact placement: FIXED. One absolute leading cluster (restyled, not re-parented) plus a measured `marginLeft` keeps the input first and mounted. The rebuttal holds: `variante-A.png` frame 1 draws pill, then the hint; frame 3 (open shape) shows «+», pill, then mic and send on the right, which matches Design 5.
+3. `shortModel` reuse and no date strip: FIXED.
+4. Secondary word: now an explicit owner-approval item at the top of Design. **The owner must OK it before execution starts** (the plan says so).
+5. Flow number: `55b-model-chip.yaml` is free (`ls`: only `55-*` exist); locked case honestly marked controller-only.
+6. `canSwitchModel()` read at emit time: FIXED.
+7. Toast: view fields, store entries, injected `announce`, single string: FIXED. `compactedTimer` pattern cited at `:993-1003` is TRUE.
+8. `headerSubtitle` in `chat-header.ts` (file and its test exist): FIXED.
+
+**Nits (executor):**
+- **N1 — width budget misses the compact row's other occupants.** `composer-shape.ts` shows a compact row can also carry the «Send now» pill and a dimmed send slot (`:19,:46-48`). The budget in Design 5 / the test counts only «+», pill, input and mic. At 402 pt with the pill at its 45% cap (≈164 pt) and a send/Send-now cluster added, the input falls under 80 pt. `modelChipMaxWidth` must take the trailing cluster's width (or a shape flag for it), and its test must include that case.
+- **N2 — first-frame jump.** `pillWidth` starts unmeasured, so the first render puts the hint under the pill until `onLayout` lands. Render the cluster hidden (opacity 0) until measured, or start from an estimate; add it to the QA screenshots (rest state right after open).
+- **N3 — "qualifier truncates first"** holds only if name and qualifier are nested `Text` in one `numberOfLines={1}` parent; say so in `ModelChip.tsx`.
+
+**Attacks tried.** (a) Store-map completeness → covered by the key-enumerating test. (b) No-remount rule vs the cluster wrapper → holds (the wrapper only restyles). (c) Mockup fidelity (frames 1–4: rest, long name with `Mess…` truncation, open shape, locked + toast) → matches except the secondary word (owner gate). (d) Width arithmetic at 402 pt → fine for the rest row, broken with Send now (N1). (e) §7/protocol/persistence → untouched; `contained` stands.
+
+**Planner behaviour.** Accepted every finding after re-verifying against the code, and rebutted one sub-point with evidence (the mockup), correctly.
