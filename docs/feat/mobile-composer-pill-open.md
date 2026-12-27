@@ -1,0 +1,124 @@
+# feat/mobile-composer-pill-open — The model pill only when the composer is open
+
+> **Status:** implementation (awaiting approval)
+> **Branch:** `feat/mobile-composer-pill-open`
+> **Size:** S · **Blast:** contained (mobile UI only; no protocol, daemon, persistence or §7 invariant) · **Suited:** Sonnet executes, standard in-context Review
+> **Changelog:** `changelog.d/mobile-composer-pill-open.changed.md`
+
+## Context
+
+*— claude-sonnet-5-5, 2026-12-28*
+
+**Decision (owner, 2026-12-28, variant C of `.tentacle/mockups/composer-rows/`; follows the merged `docs/feat/mobile-model-chip.md`):**
+
+- **Empty and not focused** → ONE row WITHOUT the model pill: `+` · placeholder «Message tentacle» · mic. The placeholder gets the room (232 pt at 390 pt in the mockup, no truncation).
+- **Open** (focused, or holds a draft / an attachment / a dictation / an edit) → the two-row typing layout: text on top, below `+` · model pill · … · (Send now) · mic/send.
+- The owner accepted that **at rest the model is visible nowhere** (the header dropped it in `mobile-model-chip`).
+- Also fixed here, the two review nits of `mobile-model-chip`: **N1** a long model name plus «Send now» squeezes the input; **N2** first-frame jump before `onLayout`.
+- Locked session (`canModel` false): the pill, when shown, is unchanged (dimmed, tap → toast).
+
+**Today (code):** the pill sits in a leading cluster with `+` in BOTH shapes (`ui/Composer.tsx:327-350`). In compact the cluster is absolute at the row's left and the input's `marginLeft` is `38 + (clusterWidth − 44)` from `onLayout` (`Composer.tsx:257-259,300`), so the placeholder starts after the pill and is truncated (mockup «prima»: 70 pt, «Messa…»; with «Send now» the input gets 0 pt). Both nits come from that measured, shared row: N2 is the unmeasured first frame (`clusterWidth` starts 0), N1 is the compact row (and the open row's wrapping cap `modelChipMaxWidth`, `model-chip.ts:67`) not knowing about «Send now»/the mic caption.
+
+**The shape rule already exists and is what C needs:** `composerShape` (`composer-shape.ts:73-82`) is *open iff focused OR holds something* (draft ≠ "", attachment, mic non-idle, editing). C's «open» is exactly that; no second rule is invented.
+
+**Repro (capability missing):** `rg -n "showPill" apps/mobile/src` → nothing; `rg -n "chipExtra|setClusterWidth" apps/mobile/src/ui/Composer.tsx` → the measured compact pill is still there. The executor re-runs both on the branch head and pastes the output into Execution.
+
+## Implementation
+
+*— claude-sonnet-5-5, 2026-12-28*
+
+### Load-bearing assumption
+
+**The pill can be taken out of the compact row entirely, so the compact row needs no measurement at all** — which removes N2 by construction — and the pill's only home is the open row, where it competes with a known, enumerable set of siblings (`+`, spacer, Send now, mic caption, mic, slot), so its width can be a pure function of the window width and those flags (N1).
+
+Proven: in compact the pill is the ONLY reason `clusterWidth` exists (`Composer.tsx:257-259`: `chipExtra = compact && chipShown ? … : 0`); without the pill the cluster is `+` alone, 44 pt, and `INPUT_LEFT = 38` (`Composer.tsx:~430`) is the constant it already was before the chip. The TextInput stays the first child of the one body in both shapes (`Composer.tsx:277-322`, the load-bearing rule of `docs/feat/mobile-composer-compact.md`): the pill is a sibling inside the cluster AFTER the input, so mounting/unmounting it on a shape change is not a re-parent of the input.
+
+### Trigger: focus OR holds (decided: the existing `composerShape` open rule), not text only
+
+**The pill shows iff `composerShape(...).shape === "open"`.** Justification:
+
+1. **Reachable without typing.** A text-only trigger makes the pill unreachable for a person who only wants to change the model before writing — the exact case the pill exists for. With focus, ONE tap on the field (which they already do to write) opens the row and shows the pill; a second tap on the pill opens the picker. (Today the only other route is «…» → Commands → Model, three taps.)
+2. **No new rule.** Open = focused ∪ holds is the shape rule the whole composer already follows (draft, chip, dictation, edit — `composer-shape.ts:56-82`); the pill rides it, so the pill and the two-row layout can never disagree.
+3. **Cost:** a person who taps the field and then taps away sees the pill appear and vanish with the shape animation (`animateNextLayout`, `Composer.tsx:262`). Acceptable: it is the same open/close the field already does.
+
+### Pill tap vs blur (designed out, deterministic, no timer)
+
+The risk: the pill exists only while open; if the field blurred on touch-down (keyboard dismiss, a gesture) the shape would collapse and the pill would unmount under the finger before touch-up → a lost tap. Rule, in a pure reducer (`composer-focus.ts`):
+
+- state `{ key, focused, pressing, blurPending }` keyed by `fieldKey` (a send remounts the input and the old one never fires `onBlur`, `Composer.tsx:240-244`: the key logic moves into the reducer and is tested there);
+- `focus` → `focused: true`; `blur` → if `pressing`, `blurPending: true` and `focused` stays **true** (the shape holds), else `focused: false`;
+- `pressIn` (the pill's `onPressIn`) → `pressing: true`; `pressOut` (its `onPressOut`: release OR cancel by dragging off) → `pressing: false`, and if `blurPending` → `focused: false`, `blurPending: false`;
+- an event for a stale `key` resets to `{ key: fieldKey, focused: false, … }` first.
+
+So a blur that lands during the press is applied only when the press ends. After the tap, `openModels` presents the Model sheet; whatever the sheet does to the input's focus (blur or not) is then applied normally: if the field blurs the composer collapses behind the sheet and the pill is not shown after the pick — accepted (the model is visible nowhere at rest, owner), and the next field tap brings it back. **Assumption verified on the M1, not by reading RN:** `onPressOut` and `onPress` are delivered in one synchronous Pressability transition, so the `setState` from `pressOut` unmounts the pill only after `onPress` has run. If QA shows a lost tap, switch the release to `onPress`/`onPressOut` ordering via a `pressDone` called inside the handler (same reducer, no design change).
+
+### Design
+
+1. **`composer-shape.ts`** (pure): `ComposerShapeInput` gains `chip: boolean` (the pill has something to show: `modelChip.visible`); `ComposerShapeView` gains `rows: 1 | 2` and `showPill: boolean` = `shape === "open" && chip`. The compact placeholder rule (D4: hidden when «Send now» is on the row) is **unchanged**. This is the «`composerLayout(state) → {rows, showPill}`» of the brief, kept in the module that already owns the shape (`composer-layout.ts` is the bottom padding and stays untouched).
+2. **`composer-focus.ts`** (new, pure): the reducer above + `composerFocused(state, fieldKey)`.
+3. **`model-chip.ts`**: `modelChipMaxWidth` is replaced by a budget that knows the row's other occupants (N1):
+   `modelChipMaxWidth({ windowWidth, fontScale, sendNow, caption, micShown, slotShown })` = `max(MIN_PILL, rowWidth − occupants)` where `rowWidth = windowWidth − 42` (bar 24 + field padding 12 + border 2 + body padding 4), occupants = `+` 44, spacer gap, mic 44 (if shown), slot 36 (if shown), Send now `ceil(96 × fontScale-capped)` (if on), caption 26 (if on), `columnGap` 4 × (items − 1). `MIN_PILL = 64` (name ellipsizes, qualifier stays). Because the open row is a wrapping body (`Composer.tsx:~455`), an item that does not fit WRAPS, so the budget is what keeps the row at two lines; with the cap the pill shrinks (tail «…») and the input — which has its own row — is never touched. Numbers: 390 pt with Send now: 348 − 44 − 44 − 36 − 96 − 20 = **108 pt** for the pill; without Send now ≈ 204 pt. The compact branch of the old function is deleted (no pill in compact).
+4. **`Composer.tsx` (render only):** remove `clusterWidth`, `onLayout` on the cluster, `chipExtra` and the `marginLeft` override: the compact input is always `marginLeft: 38` (N2: nothing is measured, the first frame is final). The pill renders only when `view.showPill`; the cluster wrapper stays in both shapes (style switch only, as today). The focus flag uses the reducer; the pill gets `onPressIn`/`onPressOut` (new optional props on `ModelChip`) wired to it. The unused `compact`-pill branch of the cluster style goes.
+5. **Open row** needs no new structure: the input already has its own full-width line (`inputOpen: width 100%`, `Composer.tsx:~410`), so a long name can never squeeze it (N1: by construction + the cap keeps the buttons on line 2).
+6. **No change** to `ModelChip.tsx` look, `chipPress`, the locked behaviour, the toast, the controller, the screen, the header, the Model sheet.
+
+### Files
+
+1. `apps/mobile/src/composer-shape.ts` (+`chip` input, `rows`, `showPill`) · `apps/mobile/test/composer-shape.test.ts`.
+2. `apps/mobile/src/composer-focus.ts` (new) · `apps/mobile/test/composer-focus.test.ts` (new).
+3. `apps/mobile/src/model-chip.ts` (`modelChipMaxWidth` budget) · `apps/mobile/test/model-chip.test.ts` (replace the old `modelChipMaxWidth` cases at `:57-66`).
+4. `apps/mobile/src/ui/Composer.tsx` (`:240-262` focus + measurement removed, `:300` marginLeft, `:327-350` cluster/pill, `onPressIn/Out`, doc header comment) · `apps/mobile/src/ui/ModelChip.tsx` (`onPressIn`/`onPressOut` props).
+5. `apps/mobile/e2e/flows/55b-model-chip.yaml`: header comment; at rest `assertVisible composer-compact` + `assertNotVisible composer-model-chip`; `tapOn composer-input` → `composer-model-chip` visible; **tap the pill with the keyboard up** → `model-sheet` → pick → sheet closes; `tapOn composer-input` again → pill visible with the new model; then the existing 4-line draft screenshot (pill beside `+` on row 2). (`apps/mobile/test/e2e-flows.test.ts` is run to see whether it pins flow contents.)
+6. `changelog.d/mobile-composer-pill-open.changed.md`.
+7. `docs/feat/mobile-model-chip.md`: one line in its Review pointing to this task as the nits' resolution (doc-only).
+
+### Failure modes
+
+| Case | Behaviour / convergence |
+|---|---|
+| Focus then blur with nothing typed | Shape collapses to the one-row compact (animated), pill unmounts; no state to converge. |
+| Pill tap while keyboard up; blur arrives during the press | `blurPending`, shape held until `pressOut`; `onPress` runs; then the blur is applied. Reducer test. |
+| Finger drags off the pill (cancel) | `pressOut` fires → pending blur applied; no stuck `pressing` (a test: `pressIn` … `pressOut` always clears). |
+| `fieldKey` changes (a send remounts the input) | Stale-key events/state reset to unfocused (existing bug class, `Composer.tsx:240-244`), now pinned by a reducer test. |
+| Attachment / draft / dictation / edit present | `holds` → open → pill shown, with or without focus (it is reachable by tapping it directly). |
+| Queued message + «Send now» | Compact (empty, unfocused): no pill, no hint (D4 unchanged), `+` · Send now · mic · ■. Open: row 2 = `+` · pill (cap 108 pt at 390) · Send now · mic · slot, input on its own row (**N1**). |
+| Very long model name | Pill capped by the budget, tail «…», qualifier keeps its width; the input row is untouched. |
+| Mic caption («0:07», 26 pt) while listening | Part of the budget (caption flag) → pill ≥ 64 pt, row stays at 2 lines. |
+| Budget below `MIN_PILL` (≤ ~340 pt wide with Send now + caption; no supported iPhone) | Pill keeps 64 pt, the row may wrap to a third line: degraded, everything reachable, input never squeezed. Documented, not designed further. |
+| Dynamic type | Pill font capped at `DENSE_FONT_SCALE` (1.4, unchanged); Send now's width in the budget scales with the font scale (capped at 1.4); screenshots at the largest setting. |
+| 390 vs 402 pt | Budget is pure in `windowWidth`; asserted at 375/390/402/430. |
+| Locked (`canModel` false) | Pill (open only) dimmed, tap → toast, no sheet: unchanged (controller test already exists). Reached only in tests (the harness daemon always offers `models`). |
+| No model yet (`visible: false`) | `showPill` false: open row is `+` · … · mic, as before the chip. |
+| First frame | Nothing measured: compact is final at frame 1 (**N2**); the open row's pill has a fixed cap, no `onLayout`. |
+| Version skew | None: no wire change. |
+
+### Tests
+
+Red first (§9): written against the missing functions/fields, shown failing on the **assertion**, then green.
+
+- `composer-shape.test.ts`: `showPill` false for compact (empty/unfocused, also with `sendNow`, also locked), true for each open cause (focus, draft incl. whitespace, attachment, mic non-idle, editing); false when `chip` is false even when open; `rows` 1 for compact, 2 for open; D4 placeholder cases unchanged. **Red now:** the fields do not exist (assert `view.showPill === false` on compact → `undefined`).
+- `composer-focus.test.ts`: focus/blur plain; **blur during a press is deferred** (state stays focused, applied at `pressOut`); cancel path; `pressOut` without a blur leaves focus; stale key resets; repeated blur idempotent. Mutation (§9): make `blur` ignore `pressing` → the deferral test fails; revert.
+- `model-chip.test.ts` budget: at 390 and 402 the open row with Send now + mic + slot fits one line, `pill + occupants ≤ rowWidth`; the no-Send-now budget is larger; caption lowers it; `fontScale` 1.4 lowers the Send now case; never below `MIN_PILL`, never negative at width 0; **N1 property:** the budget does not depend on the input (it has its own row) — expressed as «sum of occupants + pill ≤ rowWidth» for the 8 flag combinations.
+- e2e `55b-model-chip` is the core journey (single client): rest has no pill → tap field → pill → tap pill (keyboard up) → sheet → pick → tap field → pill with the new model. Red on the pre-feature build: the first `assertNotVisible composer-model-chip` fails.
+- No RN component tests (the harness does not render RN): the render is covered by the M1 QA + Maestro.
+
+**QA plan (the M1 only — owner rule 27/12: no iOS build, no simulator on this Mac).**
+1. From this Mac: `GIT_SSH_COMMAND="ssh -i ~/Documents/keys/mac-m2-key" git push ssh://gmeghnag@192.168.1.8/~/tentacle feat/mobile-composer-pill-open:feat/mobile-composer-pill-open`; on the M1 `git -C ~/tentacle worktree add ~/mcpo-wt feat/mobile-composer-pill-open` (NEVER touch `~/tentacle`'s own checkout); build/run from `~/mcpo-wt` with the env of `docs/feat/m1-app-build.md` / `scripts/e2e-gate.sh` (`E2E_REMOTE_HOST`, `--remote-only`), flow `55b-model-chip` (and `bun test apps/mobile/test/e2e-flows.test.ts` here).
+2. Sim `6B4D21E3-1212-4D08-964C-EF74CCEBA4A6` (iPhone 17 Pro, **402 pt**). 390 pt: the M1 lists no iPhone 16e/12 Pro/13/14 runtime; the closest is **iPhone 17e `D1ABFD2A-8566-4F1F-8089-57015927003F`**, which is 6.1″ → expected 390 pt; the executor confirms the width from a screenshot (pixel width ÷ 3) and says so, or says that no 390-class sim exists.
+3. Screenshots (pasted by name into Execution, stored under `.tentacle/tmp/mobile-composer-pill-open/`), both widths where possible: (1) rest, short model: one row, placeholder whole, no pill (**N2**: shot taken right after the session opens); (2) rest, long model name (`qwen3.8-27b-nvfp4-vision:high`): placeholder whole; (3) field tapped, empty, keyboard up: pill on row 2; (4) **pill tapped with the keyboard up** → sheet opens (the blur-race check), pick, back; (5) running turn + queued message + Send now, rest (compact) and open with the long name (**N1**: input row intact, pill shortened); (6) 4-line draft; (7) light and dark; (8) largest Dynamic Type; (9) dictation listening (caption in the budget). The locked case is not reachable on the harness (controller test only).
+4. Cleanup (owner): `git -C ~/tentacle worktree remove --force ~/mcpo-wt` and its DerivedData; `xcrun simctl shutdown` the sims started; stop the Metro/bun/maestro processes started, by pid. Never install on a physical iPhone.
+
+**Validation:** `bun test apps/mobile/test/composer-shape.test.ts apps/mobile/test/composer-focus.test.ts apps/mobile/test/model-chip.test.ts` per slice → `bun run check` (lint baseline clean, §6).
+
+### Notes / debt
+
+- The pill is visible nowhere at rest: owner-accepted; revisit only if QA shows people cannot find it.
+- The Send now width in the budget is an estimate (96 pt at font scale 1); the M1 screenshot (5) verifies it against the real render and the constant is corrected there if it is off.
+
+## Execution
+
+*— (not started)*
+
+## Review
+
+*— (not started)*
