@@ -3144,3 +3144,32 @@ Owner request 2026-12-27 (before the first publish; façade only, additive): exp
 - The per-call values are validated (finite number, accepted by the kind) — not asked, but a typo'd non-number would otherwise reach the wire.
 
 **Unverified**: which real servers honour or ignore each non-standard field — the README states it as "check your server's documentation"; not tested against live servers. The consumer journey was not re-run on this tarball (the façade change is covered by the kernel tests and the type-checked API snapshot). Nothing published.
+
+## Review — S3 sampling options
+
+*— claude-opus-5-5, 2026-12-27 — fresh context on this change, SAME model as the executor.*
+
+**VERDICT: REQUEST-CHANGES** (one test gap on the feature's most common value; the code itself is correct).
+
+**Gate (re-run):** `bun run check` → `30992 pass · 29 skip · 0 fail`, 2182 files; typecheck clean; lint `No fixes applied` (0/0).
+
+**Findings**
+
+1. **`temperature: 0` (and any zero) is not pinned** (`packages/kernel/test/sampling.test.ts`). The override and unset rules hinge on `=== undefined`, never on truthiness, but no case uses a 0. Mutation `if (value === undefined)` → `if (!value)` in `samplingOf` (`devkit/sampling.ts`): **13 pass / 0 fail**. Under that mutant, `runAgent({ temperature: 0 })` on a model made with `temperature: 0.7` silently sends 0.7, and a factory `topK: 0` is silently omitted. 0 is the usual "deterministic" setting. Today's code is right (my trace `.tentacle/tmp/devkit-s3-review/s/zero.ts`: OpenAI body `temperature: 0, top_k: 0`; Anthropic `temperature: 0` over the factory's 0.7). Fix: one case with a zero per-call override over a non-zero factory value and a zero factory value, on both providers, shown red under the mutant.
+2. *(nit)* `NaN` / `Infinity` refusal is not pinned: dropping `Number.isFinite` keeps 13/13 (the only case uses a string). The code refuses both today (same trace). Add `NaN` to the non-numeric case.
+3. *(nit)* Only the first request of a run is asserted. `withSampling` wraps the provider, so every round carries it by construction. A tool round asserting `bodies[1]` would pin that.
+4. *(nit, README)* Recent Claude models reject `temperature` together with `top_p` (a 400 from the API, not from the devkit). Worth one line under «Sampling», since both are offered on `createAnthropic`.
+
+**What holds (verified)**
+
+- **Façade only:** `git diff 4ab11229a..HEAD` touches only `packages/kernel/src/devkit/*`, its tests, `api/`, `pack-files.txt`, README and CHANGELOG. Nothing in `loop.ts`, `executor.ts`, `providers/`, `agent` or `core`: the bench requirement is unchanged by this change. Run temperature moved from the `runLoop` option to `withSampling`: same field on the same request, and the journey goldens are untouched.
+- **API report:** 4/4 green. The snapshot adds only `SamplingOptions` and `AnthropicSamplingOptions` (structural, in the import-free `types.ts`), and the three option types extend them. `sampling.ts`, `ModelKind`, `SAMPLING_KEYS` and `withSampling` are not in the `.d.ts` closure (0 hits). The export allowlist is unchanged. `types.test-d.ts` pins `SamplingOptions` ≡ `Pick<ChatRequest, …>`.
+- **Request bodies exact:** the OpenAI wire names are `top_p`, `top_k`, `min_p`, `presence_penalty`, `frequency_penalty` and `repetition_penalty` (`providers/openai.ts:837-851`). Anthropic `temperature`, `top_p` and `top_k` come from its config (`anthropic.ts:87-92`). Asserted on the injected `fetch` bodies; `seed` is checked absent.
+- **Anthropic refusal:** loud and synchronous (`DevkitUsageError`) from both `runAgent` and `createAnthropic`, for each of the 4 keys, with no request sent.
+- **Override semantics:** the call's value wins field by field, and an unset field keeps the model's. (Note: the `merged[key] === undefined` check in `withSampling` cannot be told apart from "always override", because the loop never sets sampling on a request. That is harmless.)
+- **Red first:** re-run here with the 4 pre-change `devkit/*.ts` restored: **12 fail / 1 pass**, as Execution says. The executor's mutations S1–S3 are plausible; mine, C (always override), stays green for the reason above.
+- **Package:** `devkit:pack OK — 74 files, 271847 B`. The journey on the NEW tarball (Execution had not re-run it): OK on node v20.20.2, v25.0.0, bun 1.4.5 and workerd; `tsc` node16 + bundler rc 0.
+
+**Attacks tried:** a zero value (finding 1); NaN/Infinity (refused; nit 2); an internal type leaking through `RunOptions` (none); an unsupported Anthropic key from a JS caller (refused); a loop/executor change hidden in the diff (none). The tree was clean after every mutation.
+
+**Executor behaviour:** scoped, additive, honest about what was not verified. The test suite skipped the zero boundary.
