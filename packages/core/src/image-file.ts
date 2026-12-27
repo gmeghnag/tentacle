@@ -9,7 +9,7 @@
  * out, so a variant no decoder accepts is refused up front, with one sentence.
  */
 // Moved to the kernel (docs/feat/tentacle-devkit.md S1): one definition.
-export { imageOverCapReason } from "@tentacle/kernel";
+export { imageOverCapReason } from "@tentacle/kernel/internal";
 import { MAX_IMAGE_BYTES, formatBytes } from "./attachments.ts";
 import { sniffImageType } from "./image-sniff.ts";
 import { isSof, jpegFrameRefusal } from "./jpeg-decode.ts";

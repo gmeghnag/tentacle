@@ -1,4 +1,4 @@
-import { attachmentLabel, formatBytes } from "@tentacle/kernel";
+import { attachmentLabel, formatBytes } from "@tentacle/kernel/internal";
 /**
  * Image refs: entry-point checks and the labels a placeholder shows
  * (docs/feat/attachments-core.md, D4).
@@ -17,7 +17,7 @@ import {
 } from "@tentacle/protocol";
 
 // Moved to the kernel (docs/feat/tentacle-devkit.md S1): one definition.
-export { attachmentLabel, formatBytes } from "@tentacle/kernel";
+export { attachmentLabel, formatBytes } from "@tentacle/kernel/internal";
 
 // The bounds are decided in the protocol (the wire's source of truth, and where
 // the schema enforces them); re-exported here because an entry point that must

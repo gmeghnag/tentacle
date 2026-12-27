@@ -141,41 +141,10 @@ export interface OpenAIProviderConfig {
   readonly frameNote?: (label: string) => string;
 }
 
-/** Thrown when the endpoint returns a non-2xx response. */
-export class ModelRequestError extends Error {
-  constructor(
-    readonly status: number,
-    readonly body: string,
-    /** An actionable next step (e.g. which config key to set), appended to the message. */
-    readonly hint?: string,
-    /** The server's `retry-after` (ms), when it sent a usable one. */
-    readonly retryAfterMs?: number,
-  ) {
-    super(
-      `model request failed with status ${status}: ${body.slice(0, 200)}${hint ? ` — ${hint}` : ""}`,
-    );
-    this.name = "ModelRequestError";
-  }
-}
-
-/**
- * An error the server sent INSIDE a 200 stream (llama.cpp `error:` field,
- * OpenAI-style `{error}` object, Anthropic `type:"error"`). It has NO `code`
- * property on purpose: `retry.ts` reads `error.code` and must never take this
- * for a transient connection error (docs/fix/model-stream-error.md).
- */
-export class ModelServerError extends Error {
-  constructor(
-    readonly serverMessage: string,
-    readonly serverType?: string,
-    readonly serverCode?: number | string,
-  ) {
-    const one = serverMessage.replace(/\s+/g, " ").trim();
-    const text = `model server error: ${one}`;
-    super(text.length > 300 ? `${text.slice(0, 299)}…` : text);
-    this.name = "ModelServerError";
-  }
-}
+// The error classes live in the leaf `errors.ts` (docs/feat/tentacle-devkit.md S3, R1):
+// re-exported here so every old import resolves to the SAME class.
+import { ModelRequestError, ModelServerError } from "../errors.ts";
+export { ModelRequestError, ModelServerError };
 
 /** The in-band error a parsed payload carries, if it is one of the known shapes. */
 export function inBandError(payload: unknown): ModelServerError | undefined {

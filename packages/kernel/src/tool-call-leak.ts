@@ -205,28 +205,5 @@ export function xmlLeakNote(leak: ToolCallLeak): string {
   return `Your reply was not an answer: it ended with ${describeToolCallLeak(leak)} written as \`<tool_call>\` text, so it was NOT executed${why}. ${fix} To SHOW tool-call markup, put it in a code block.`;
 }
 
-/**
- * Thrown by a provider when a completed reply is a tool call in text form and no
- * real tool call was streamed (`openai-provider.ts`). The agent loop catches it,
- * re-asks ONCE, and fails the turn if it happens again — the text is never
- * stored as the assistant's answer.
- */
-export class ToolCallLeakError extends Error {
-  constructor(
-    /** Which markup family leaked. */
-    readonly format: "dsml" | "xml",
-    /** Bytes of the leaked text, for the log; the text itself is not carried. */
-    readonly bytes: number,
-    /** The model-facing note, pushed as the re-ask's user message. */
-    readonly note: string,
-    /** What the leaked call was, for the failed turn (XML only). */
-    detail?: string,
-  ) {
-    super(
-      format === "dsml"
-        ? `the model emitted a tool call as DSML text instead of calling the tool (${bytes} bytes) — not accepted as an answer`
-        : `the model wrote ${detail ?? "a tool call"} as text instead of calling it — not executed, not accepted as an answer`,
-    );
-    this.name = "ToolCallLeakError";
-  }
-}
+// Moved to the leaf `errors.ts` (docs/feat/tentacle-devkit.md S3, R1): the same class, re-exported.
+export { ToolCallLeakError } from "./errors.ts";

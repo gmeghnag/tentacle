@@ -38,46 +38,9 @@ export function transientConnectionCode(error: unknown): string | undefined {
   return typeof code === "string" && TRANSIENT_CODES.has(code) ? code : undefined;
 }
 
-/** Where the connection dropped: before any event was delivered, or after. */
-export type ConnectionPhase = "pre-stream" | "mid-stream";
-
-/**
- * A transient connection failure that was not (or no longer) retried.
- *
- * "pre-stream" means no event had been DELIVERED to the consumer — not that the
- * model had generated nothing: a provider holds tool calls until the turn's
- * stop reason, so a drop mid tool call is pre-stream (and was regenerated).
- */
-export class ModelConnectionError extends Error {
-  constructor(
-    readonly code: string,
-    readonly phase: ConnectionPhase,
-    readonly attempt: number,
-    readonly maxAttempts: number,
-    cause: unknown,
-  ) {
-    const original = cause instanceof Error ? cause.message : String(cause);
-    super(`${connectionFailureSummary(code, phase, attempt, maxAttempts)}: ${original}`, { cause });
-    this.name = "ModelConnectionError";
-  }
-}
-
-function connectionFailureSummary(
-  code: string,
-  phase: ConnectionPhase,
-  attempt: number,
-  maxAttempts: number,
-): string {
-  if (phase === "mid-stream") {
-    return `model connection lost mid-stream (${code}) on attempt ${attempt}/${maxAttempts} — not retried, events were already delivered`;
-  }
-  // Refused: no connection ever existed, so nothing was "lost".
-  const what =
-    code === "ECONNREFUSED"
-      ? "could not connect to the model endpoint"
-      : "model connection lost before any event was delivered";
-  return `${what} (${code}), gave up after ${attempt} attempt(s)`;
-}
+// Moved to the leaf `errors.ts` (docs/feat/tentacle-devkit.md S3, R1): the same class, re-exported.
+import { type ConnectionPhase, ModelConnectionError } from "../errors.ts";
+export { type ConnectionPhase, ModelConnectionError };
 
 /** Reported before each retry's wait (a recovered blip leaves only this trace). */
 export interface RetryInfo {

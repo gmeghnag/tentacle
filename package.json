@@ -22,6 +22,7 @@
     "check": "bun run typecheck && bun run lint && bun run test",
     "schema:export": "bun packages/protocol/src/json-schema.ts && biome format --write packages/protocol/schema/protocol.json",
     "protocol:bump": "bun scripts/protocol-bump.ts",
+    "devkit:api": "bun scripts/devkit-api.ts",
     "mockup-kit": "bun scripts/mockup-kit.ts gen",
     "docs:config": "bun scripts/config-docs.ts",
     "skills:gen": "bun scripts/builtin-skills-gen.ts",

@@ -6,82 +6,26 @@
  * The model server is faked at its real boundary: the injected `fetch` serving
  * recorded SSE.
  *
- * RED in S1 by design (`runAgent` is a stub that rejects, `src/run.ts`); green
- * in S2a; re-pointed at the public façade in S3. It fails on the assertions,
- * not on an import. In S1 the cases were `test.failing` (red kept the gate
- * green); S2a made them `test`, over the internal `runAgent` (`src/run.ts`).
+ * S1: red by design (a stub `runAgent`); S2a: green over the internal
+ * `runAgent`; S3a: re-pointed at the PUBLIC façade (`../src/index.ts`), the
+ * scenario in `fixtures/journey.json` — the same file the compiled-package CI
+ * (`consumer/journey.mjs`) runs, so the two cannot drift.
  */
 import { describe, expect, test } from "bun:test";
 import {
-  AnthropicProvider,
-  type KernelTool,
-  type ModelProvider,
-  OpenAIProvider,
-  type RunAgentEvent,
-  type RunAgentResult,
+  type AgentEvent,
+  type AgentResult,
+  type Model,
+  type Tool,
+  createAnthropic,
+  createOpenAICompatible,
+  defineTool,
   runAgent,
 } from "../src/index.ts";
+import scenario from "./fixtures/journey.json";
 
-const IMAGE = new TextEncoder().encode("PNG-bytes-of-a-receipt");
-const IMAGE_B64 = btoa(String.fromCharCode(...IMAGE));
-const TOOL_RESULT = "order 42: shipped on 2026-12-20";
-
-const sse = (events: readonly unknown[]): string =>
-  events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join("");
-
-const OPENAI_ROUNDS = [
-  `${sse([
-    {
-      choices: [
-        {
-          delta: {
-            tool_calls: [
-              {
-                index: 0,
-                id: "call_1",
-                type: "function",
-                function: { name: "get_order", arguments: '{"id":"42"}' },
-              },
-            ],
-          },
-        },
-      ],
-    },
-    { choices: [{ delta: {}, finish_reason: "tool_calls" }] },
-  ])}data: [DONE]\n\n`,
-  `${sse([
-    { choices: [{ delta: { content: "Your order " } }] },
-    { choices: [{ delta: { content: "has shipped." }, finish_reason: "stop" }] },
-  ])}data: [DONE]\n\n`,
-];
-
-const ANTHROPIC_ROUNDS = [
-  sse([
-    { type: "message_start", message: { usage: { input_tokens: 10 } } },
-    {
-      type: "content_block_start",
-      index: 0,
-      content_block: { type: "tool_use", id: "call_1", name: "get_order" },
-    },
-    {
-      type: "content_block_delta",
-      index: 0,
-      delta: { type: "input_json_delta", partial_json: '{"id":"42"}' },
-    },
-    { type: "content_block_stop", index: 0 },
-    { type: "message_delta", delta: { stop_reason: "tool_use" }, usage: { output_tokens: 5 } },
-    { type: "message_stop" },
-  ]),
-  sse([
-    { type: "message_start", message: { usage: { input_tokens: 20 } } },
-    { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Your order " } },
-    { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "has shipped." } },
-    { type: "content_block_stop", index: 0 },
-    { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 4 } },
-    { type: "message_stop" },
-  ]),
-];
+const IMAGE = new TextEncoder().encode(scenario.imageText);
+const IMAGE_B64 = btoa(scenario.imageText);
 
 /** A model server that serves `rounds` in order and records every request body. */
 function server(rounds: readonly string[]): { fetch: typeof fetch; bodies: string[] } {
@@ -94,48 +38,42 @@ function server(rounds: readonly string[]): { fetch: typeof fetch; bodies: strin
   return { fetch: f, bodies };
 }
 
-function orderTool(calls: unknown[]): KernelTool<{ id: string }> {
-  return {
-    name: "get_order",
-    description: "Look up an order by id",
-    parameters: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
-    execute: async (input) => {
+function orderTool(calls: unknown[]): Tool {
+  return defineTool<{ id: string }>({
+    ...scenario.tool,
+    run: async (input) => {
       calls.push(input);
-      return TOOL_RESULT;
+      return scenario.toolResult;
     },
-  };
+  });
 }
 
 interface Outcome {
-  readonly events: RunAgentEvent[];
-  readonly result: RunAgentResult | undefined;
+  readonly events: AgentEvent[];
+  readonly result: AgentResult | undefined;
   readonly error: unknown;
 }
 
-async function drive(
-  model: ModelProvider,
-  tools: KernelTool[],
-  signal?: AbortSignal,
-): Promise<Outcome> {
+async function drive(model: Model, tools: Tool[], signal?: AbortSignal): Promise<Outcome> {
   const run = runAgent({
     model,
     tools,
-    system: "You are the shop's support assistant.",
+    system: scenario.system,
     maxRounds: 8,
     ...(signal === undefined ? {} : { signal }),
     messages: [
       {
         role: "user",
         content: [
-          { type: "text", text: "Where is the order on this receipt?" },
-          { type: "image", data: IMAGE, mimeType: "image/png" },
+          { type: "text", text: scenario.prompt },
+          { type: "image", data: IMAGE, mimeType: scenario.imageMimeType },
         ],
       },
     ],
   });
-  const events: RunAgentEvent[] = [];
+  const events: AgentEvent[] = [];
   let error: unknown;
-  let result: RunAgentResult | undefined;
+  let result: AgentResult | undefined;
   try {
     for await (const event of run) {
       events.push(event);
@@ -147,20 +85,20 @@ async function drive(
   return { events, result, error };
 }
 
-const APIS: [string, readonly string[], (f: typeof fetch) => ModelProvider][] = [
+const APIS: [keyof typeof scenario.apis, (f: typeof fetch) => Model][] = [
   [
     "openai-compatible",
-    OPENAI_ROUNDS,
-    (f) => new OpenAIProvider({ baseURL: "http://m/v1", model: "m", images: true, fetch: f }),
+    (f) => createOpenAICompatible({ baseURL: "http://m/v1", model: "m", fetch: f, retry: false }),
   ],
   [
     "anthropic",
-    ANTHROPIC_ROUNDS,
-    (f) => new AnthropicProvider({ baseURL: "http://m/v1", model: "m", apiKey: "k", fetch: f }),
+    (f) =>
+      createAnthropic({ baseURL: "http://m/v1", model: "m", apiKey: "k", fetch: f, retry: false }),
   ],
 ];
 
-for (const [api, rounds, make] of APIS) {
+for (const [api, make] of APIS) {
+  const { rounds, cancelHeadChunks } = scenario.apis[api];
   describe(`journey — ${api}`, () => {
     test("image in, tool called with parsed args, result sent back, answer streamed, end_turn", async () => {
       const srv = server(rounds);
@@ -169,34 +107,23 @@ for (const [api, rounds, make] of APIS) {
       // (a) the image bytes, base64, in the first request
       expect(srv.bodies[0] ?? "").toContain(IMAGE_B64);
       // (b) the tool got the parsed args; its result is in the second request
-      expect(calls).toEqual([{ id: "42" }]);
-      expect(srv.bodies[1] ?? "").toContain(TOOL_RESULT);
-      // (c) the event sequence
-      expect(out.events.map((e) => e.type)).toEqual([
-        "tool_start",
-        "tool_result",
-        "text",
-        "text",
-        "turn_end",
-      ]);
+      expect(calls).toEqual([scenario.expect.toolInput]);
+      expect(srv.bodies[1] ?? "").toContain(scenario.toolResult);
+      // (c) the event sequence (usage events are the run's own, filtered here)
+      const events = out.events.filter((e) => e.type !== "usage");
+      expect(events.map((e): string => e.type)).toEqual(scenario.expect.events);
       expect(
-        out.events.filter((e) => e.type === "text").map((e) => ("delta" in e ? e.delta : "")),
-      ).toEqual(["Your order ", "has shipped."]);
+        events.filter((e) => e.type === "text").map((e) => ("delta" in e ? e.delta : "")),
+      ).toEqual(scenario.expect.texts);
       // (d) the stop
       expect(out.error).toBeUndefined();
-      expect(out.result?.stop).toBe("end_turn");
+      expect(out.result?.stop).toBe(scenario.expect.stop as "end_turn");
     });
 
     test("cancel mid-stream → cancelled, no half-written assistant message", async () => {
       const controller = new AbortController();
-      const bodies: string[] = [];
       const slow = (async (_url: unknown, init?: RequestInit) => {
-        bodies.push(String(init?.body ?? ""));
-        const first = api === "anthropic" ? (ANTHROPIC_ROUNDS[1] ?? "") : (OPENAI_ROUNDS[1] ?? "");
-        const head = first
-          .split("\n\n")
-          .slice(0, api === "anthropic" ? 3 : 1)
-          .join("\n\n");
+        const head = (rounds[1] ?? "").split("\n\n").slice(0, cancelHeadChunks).join("\n\n");
         const stream = new ReadableStream<Uint8Array>({
           start(ctrl) {
             ctrl.enqueue(new TextEncoder().encode(`${head}\n\n`));

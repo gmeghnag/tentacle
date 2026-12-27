@@ -74,7 +74,13 @@ export async function runTool<I>(
   rawArguments: string,
   ctx: KernelToolContext,
 ): Promise<KernelToolResult> {
-  const input = parseToolInput(tool, rawArguments);
+  let input: ToolValidation<I>;
+  try {
+    input = parseToolInput(tool, rawArguments);
+  } catch (error) {
+    // A throwing validator is the tool's bug, still an error RESULT (S3a).
+    return { content: `invalid arguments for ${tool.name}: ${String(error)}`, isError: true };
+  }
   if (!input.ok) {
     return { content: input.error, isError: true };
   }

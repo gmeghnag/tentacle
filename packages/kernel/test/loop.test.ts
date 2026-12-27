@@ -23,7 +23,7 @@ import {
   type StreamEvent,
   ToolCallLeakError,
   runLoop,
-} from "../src/index.ts";
+} from "../src/internal.ts";
 
 type Step = readonly StreamEvent[] | ((signal?: AbortSignal) => AsyncIterable<StreamEvent>);
 
@@ -141,6 +141,24 @@ describe("the plain loop (no hooks)", () => {
     );
     expect(lastStop(events)).toBe("cancelled");
     expect(messages).toEqual([{ role: "user", content: "hi" }]);
+  });
+
+  test("tool calls with no runTools hook: a named error within one round, never a silent loop (S3a)", async () => {
+    const messages: KernelMessage[] = [{ role: "user", content: "go" }];
+    let rounds = 0;
+    const model: ModelProvider = {
+      id: "always-tools",
+      async *stream() {
+        // The guard THROWS (a hang or a silent loop would be red on it, not a timeout).
+        if (++rounds > 5) {
+          throw new Error("guard: the loop kept going without runTools");
+        }
+        yield* toolRound;
+      },
+    };
+    const { error } = await drive(runLoop({ model, messages }));
+    expect(String(error)).toContain("runLoop: the model called tools but no runTools hook is set");
+    expect(rounds).toBe(1);
   });
 
   test("max_iterations: the cap, then ONE no-tools final round whose report is kept", async () => {

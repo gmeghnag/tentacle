@@ -13,6 +13,7 @@
       "@tentacle/config": ["packages/config/src/index.ts"],
       "@tentacle/kernel": ["packages/kernel/src/index.ts"],
       "@tentacle/kernel/zod": ["packages/kernel/src/zod.ts"],
+      "@tentacle/kernel/internal": ["packages/kernel/src/internal.ts"],
       "@tentacle/kernel/internal/*": ["packages/kernel/src/*.ts"],
       "@tentacle/core": ["packages/core/src/index.ts"],
       "@tentacle/providers": ["packages/providers/src/index.ts"],

@@ -13,7 +13,7 @@ import * as providers from "@tentacle/providers";
 import * as oldAnthropic from "../../providers/src/anthropic-provider.ts";
 import * as oldImages from "../../providers/src/images.ts";
 import * as oldOpenAI from "../../providers/src/openai-provider.ts";
-import * as kernel from "../src/index.ts";
+import * as kernel from "../src/internal.ts";
 
 const FRAMES = 6;
 const KEEP = kernel.MAX_FRAMES;

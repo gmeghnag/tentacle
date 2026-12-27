@@ -17,13 +17,13 @@
  * silently lost; and a suspended turn's dangling calls must stay dangling in
  * storage so it can resume). Pure, React-free, I/O-free.
  */
-import { classifyArguments, invalidArgumentsMarker } from "@tentacle/kernel";
+import { classifyArguments, invalidArgumentsMarker } from "@tentacle/kernel/internal";
 import type { ChatMessage, ToolCall } from "./model.ts";
 
 // Moved to the kernel (docs/feat/tentacle-devkit.md S1): one definition.
-export { invalidArgumentsMarker, wireArguments } from "@tentacle/kernel";
+export { invalidArgumentsMarker, wireArguments } from "@tentacle/kernel/internal";
 // Part B's answers moved with the round executor (S2b): one definition.
-export { answerOutstandingCalls } from "@tentacle/kernel";
+export { answerOutstandingCalls } from "@tentacle/kernel/internal";
 
 /** What a repair changed, and where (`index` is the position in the INPUT). */
 export type HistoryIssue =

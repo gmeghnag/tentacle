@@ -4,9 +4,11 @@
  * tentacle's `ToolRegistry.execute` does; the schema reaches the model verbatim.
  */
 import { describe, expect, test } from "bun:test";
-import { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
-import { type KernelTool, parseToolInput, runTool, toolDefinition } from "../src/index.ts";
+import { z as z3 } from "zod";
+import { z } from "zod/v4";
+import { kernelToolOf } from "../src/devkit/registry.ts";
+import { DevkitUsageError } from "../src/index.ts";
+import { type KernelTool, parseToolInput, runTool, toolDefinition } from "../src/internal.ts";
 import { zodTool } from "../src/zod.ts";
 
 const ctx = { signal: new AbortController().signal, toolCallId: "c1" };
@@ -98,31 +100,72 @@ describe("JSON-Schema tool", () => {
   });
 });
 
-describe("Zod adapter", () => {
+describe("Zod adapter (Zod 4 core, R10)", () => {
   const input = z.object({ id: z.string(), qty: z.number().int().default(1) });
   const seen: unknown[] = [];
   const tool = zodTool({
     name: "add_item",
     description: "Add an item",
     schema: input,
-    execute: async (value) => {
+    run: async (value) => {
       seen.push(value);
       return "ok";
     },
   });
+  const kernel = kernelToolOf(tool);
 
-  test("parameters are the schema as tentacle's registry derives it (openApi3)", () => {
-    expect(tool.parameters).toEqual(
-      zodToJsonSchema(input, { target: "openApi3" }) as Record<string, unknown>,
-    );
+  test("parameters: the INPUT-side JSON Schema (draft 2020-12; a defaulted field optional)", () => {
+    expect(tool.parameters).toEqual({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        qty: {
+          default: 1,
+          type: "integer",
+          minimum: -9007199254740991,
+          maximum: 9007199254740991,
+        },
+      },
+      required: ["id"],
+    });
+    expect(kernel.parameters).toBe(tool.parameters);
   });
 
   test("validates and transforms through Zod (defaults applied); a type error is an error result", async () => {
-    expect(await runTool(tool, '{"id":"a"}', ctx)).toEqual({ content: "ok" });
+    expect(await runTool(kernel, '{"id":"a"}', ctx)).toEqual({ content: "ok" });
     expect(seen).toEqual([{ id: "a", qty: 1 }]);
-    const bad = await runTool(tool, '{"id":"a","qty":1.5}', ctx);
+    const bad = await runTool(kernel, '{"id":"a","qty":1.5}', ctx);
     expect(bad.isError).toBe(true);
     expect(bad.content).toStartWith("invalid arguments for add_item: ");
     expect(seen).toHaveLength(1);
+  });
+
+  test("a classic Zod 3 schema is refused loudly when the tool is defined", () => {
+    expect(() =>
+      zodTool({
+        name: "old",
+        description: "",
+        schema: z3.object({ id: z3.string() }) as never,
+        run: async () => "never",
+      }),
+    ).toThrow(DevkitUsageError);
+  });
+});
+
+describe("validate inside the try (S3a)", () => {
+  test("a throwing validate is an error result, never a rejection", async () => {
+    const seen: unknown[] = [];
+    const tool: KernelTool<{ id: string }> = {
+      ...jsonTool(seen),
+      validate: () => {
+        throw new Error("validator bug");
+      },
+    };
+    expect(await runTool(tool, '{"id":"1"}', ctx)).toEqual({
+      content: "invalid arguments for get_order: Error: validator bug",
+      isError: true,
+    });
+    expect(seen).toEqual([]);
   });
 });
