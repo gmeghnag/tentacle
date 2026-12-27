@@ -1792,3 +1792,51 @@ The e2e gate was not re-run: no screen changed, and the touched native function 
 **Status:** the task stays in `execution` until the owner's device run is recorded.
 
 *— claude-opus-5-5, 2026-12-27*
+
+## Review — S5 (second reviewer, Opus 5.6) round 2
+
+*— claude-opus-5-6, 2026-12-27 · same reviewer as round 1 of this section, not the executor's model (claude-opus-5-5), same family.*
+
+**VERDICT: APPROVE**
+
+All 11 findings are closed. I re-ran my own round-1 repros on `0a82d2cb6`, then broke each fix in turn (19 mutations).
+
+**Gate (re-run):** `bun run check` **exit 0**: 30920 pass · 29 skip · 0 fail, Biome 4131 files clean. Build claims, from the logs in `.tentacle/tmp/mobile-sensors-s5r3/`: `BUILD SUCCEEDED`, 0 `error:`, 68 Swift tests with 0 failures: TRUE. I did not rebuild or use a simulator.
+
+| # | Closed | My repro on the new code | Fix broken ⇒ |
+|---|---|---|---|
+| 1 | YES | Healthy disk: `write landed, move landed, persist ok=true, PUSH SENT`. Failing write: `persist ok=false`, nothing pushed; after a kill and relaunch the new samples ARE held | write 3 red, move 3 red, `protect` creating for a file 1 red |
+| 2 | YES | Locked start, unlock, app opened ⇒ target resolved, dials | 1 red |
+| 3 | YES | (a), (b) and (c) all push. After (a), Stop in the background closes the link | hold, suspend, resume at landing: 1 red each |
+| 4 | YES | Not recording ⇒ queue 0 and no link | 1 red |
+| 5 | YES | 100 of 100 entries recovered from the `.tmp` | 2 red |
+| 6 | YES | The remaining computer becomes the target; the removed one is not dialled again | 2 red |
+| 7 | YES | `opens: ["a", "b"]`, the queue is sent | 1 red |
+| 8 | YES | — | target never resolved 6 red, background ignored 1, late open adopted 1, rename 3 (executor's run) |
+| 9 | YES | Back at X: no push until a new write lands | 2 red |
+| 10 | YES | — | 1 red |
+| 11 | YES | The late sample is written as soon as the first write lands | 1 red |
+
+**On finding 3 (b):** the executor could not reproduce it because their test does both flips before the dial lands. My sequence is background, dial LANDS, then foreground. It works now (1 push), but the committed test does not cover that order.
+
+### Residuals (none blocks S5)
+
+1. **LOW, to fix in S6 before a record button exists.** A native `state` snapshot taken before the tap but delivered after it sets `recording` back to `false` (`sensor-recorder.ts`, `case "port"`). Since finding 4's fix, the batches that follow are then dropped, not only un-held. Reproduced by delaying the start snapshot. The window is milliseconds and S5 has no way to tap record, but the cost is a whole run. Ignore a snapshot older than the last toggle, and show `notRecording` in the view or log.
+2. **LOW.** `openRetryAt` in the recorder is still wall time: after a failed first dial, a clock set back delays the next one by the jump (from reading, not run). The uploader's `clockBack` does not cover it.
+3. **NIT.** Two mutations stay green: no target refresh on `active` (the 30 s timer covers it), and `afterWrite` passing `createDirectory: true` (harmless now that the move is awaited).
+4. **NIT.** The chat outbox shares the non-atomic replace but has no `.tmp` recovery. Pre-existing and outside S5: a separate `fix`.
+
+### On-device checks for the owner
+
+Nothing goes on the App Store iPhone: use a second device or a temporary bundle id, built with `TENTACLE_SENSORS_DEV=1`, together with S6 (Q14). Checks **1–19** and the battery runs (pass: `R60 − B0 ≤ 5 %/h`). The ones that matter most, because no real outbox write, locked Keychain or held relay socket has been observed yet:
+- **2 / 11:** 60 min locked over the relay: coverage ≥ 99 %, zero `persist ok=false`;
+- **3 / 13:** a permission ask during the locked run ⇒ the banner arrives;
+- **14:** reboot, unlock without opening the app ⇒ `target result=resolved`, then `push ok=true`;
+- **15:** `protect` reads `NSFileProtectionCompleteUntilFirstUserAuthentication`, for the file too;
+- **18:** storage full ⇒ `persist ok=false`, no push; freed ⇒ the queue arrives.
+
+The task stays in `execution` until that run is recorded (AGENTS §10).
+
+**Executor behaviour:** every finding fixed at its cause, with tests that fail when the fix is broken. The one repro they could not get was reported openly.
+
+*— claude-opus-5-6, 2026-12-27*
