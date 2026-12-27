@@ -2679,3 +2679,38 @@ Flips (n=2): cancel-async-tasks A 2/2, B 0/2 (it flipped the other way on 14/12 
 14. *Nit:* `devkit.yml` should set `permissions: contents: read`. Step 7 (`npm view … dist.attestations` right after the publish) can race registry propagation; give it a bounded retry.
 
 **Attacks tried:** (1) a `.d.ts` closure emit of the error re-exports → leak (f1). (2) A consumer typecheck of `.ts`-specifier `.d.ts` on node16/bundler → OK (f13). (3) A push-access attacker against the release (tag on a branch, edited workflow, poisoned dev dependency) → f2/f3. (4) The workflow's permissions vs its steps → f4. (5) The runtimes and settings tentacle passes vs the hardening → no behaviour change. (6) JSON persistence of `result.messages` → f8. (7) zod v3 schemas through v4 core → f10.
+
+## Plan review — S3 round 2
+
+*— claude-opus-5-5, 2026-12-27. Fresh context, but the SAME model as the planner, so shared blind spots are possible. The S3a code review should use a different model.*
+
+**VERDICT: APPROVE.** All 14 findings of «Plan review — S3» are closed by «S3 plan revision 1». The nits below are for the executor and do not block.
+
+**Each finding, checked against the code at `edbbbe056`:**
+
+- **1 closed.** The error classes carry only leaf types: `CutToolCallInfo` (`stream-cut.ts:6`) and `ConnectionPhase` (`retry.ts:42`). `ImageVerifyUnavailableError` has no fields. The closure check is now an allowlist, and my repro is its red-first case.
+- **2 and 4 closed** by the three jobs (`build`, `publish`, `release`). `publish` has no checkout, no install and no scripts, and `release` has its own `contents: write`.
+- **3 closed** by the tag ruleset (owner step 0), plus the ancestor-of-`main` check and the build summary. The residual risk is stated honestly.
+- **5 and 14 closed** by an exact Node version with its bundled npm, actions pinned by SHA (with a test), `devkit.yml` at `contents: read`, and a bounded retry on the attestation check.
+- **6 closed, and my finding was half wrong.** The quotes on `--allow-publish`, «at least one of these flags is required», «`npm stage publish` is always allowed», «independent», «up to 10» vs «one configuration», and npm ≥ 11.15.0 are all confirmed on the live pages (re-read today). The web form does have an «Allowed actions» field, so the rebuttal holds. Environment enforcement correctly stays UNVERIFIED.
+- **7 closed.** The asymmetry between a call alone and a group is stated, and `span` (`agent.ts:2719`) is named and covered by a test.
+- **8 closed.** `ReasoningRecord` holds only strings (`model.ts:65-83`), and the provider ids are stable (`openai.ts:292`, `anthropic.ts:164`). The brand exists only in the types. Images come out as base64 strings. There is a test that sends the messages through JSON.
+- **9 closed** (`inline-images.ts:29` is changed, and a test covers it).
+- **10 closed, and measured.** On zod 3.25.76, a schema from `zod` has no `_zod` and one from `zod/v4` does. `toJSONSchema` on a v3 schema throws `TypeError: … schema._zod.def`. So the `_zod` check is the right discriminator, and refusing v3 loudly is needed.
+- **11 and 12 fixed in place.**
+- **13 closed** (the minimum TypeScript is pinned and tested).
+
+**Nits (for the executor, none blocking):**
+1. `ModelConnectionError` calls `connectionFailureSummary` (`retry.ts:65`). That function has to move into `errors.ts` too. The STOP rule mentions only types.
+2. For an annotated tag, `gh api repos/<a>/git/ref/tags/<t>` returns the sha of the tag OBJECT, not the commit. The executor must dereference it (`git/tags/<sha>` → `object.sha`). Otherwise `uses:` fails, loudly at least.
+3. The closure allowlist covers local files. `zod.d.ts` will also import the bare specifier `zod/v4/core`. Name it as the ONLY allowed external specifier.
+4. R2 residual: the `sha256` proves the tarball was not changed between `build` and `publish`. It does not prove `build` was honest: a poisoned dependency in `build` could change the bytes before they are hashed. Use `bun install --frozen-lockfile --ignore-scripts` in `build` and write this residual down next to R3's.
+5. `tool.test.ts` line numbers: `z` is imported at `:7` and `zodToJsonSchema` at `:8` (R10 says `:8`/`:9`).
+6. FYI, measured: Zod 4's `toJSONSchema` emits `$schema` (draft 2020-12) and `additionalProperties: false`, unlike today's v3 output. The planned snapshot pins it. Check that the providers' `toDraft2020` path accepts it.
+
+**Attacks tried this round:**
+- The leaf move against the real constructors → nit 1.
+- Zod v3 vs v4 at runtime → R10 holds.
+- The npm quotes against the live docs → R6 holds, and my own finding was corrected.
+- How SHA pinning resolves annotated tags → nit 2.
+- Whether the bytes are honest across the job split → nit 4.
