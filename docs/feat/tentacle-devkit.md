@@ -1687,3 +1687,20 @@ tools) rest on the await-parity argument + the full gate.
 - Unchanged tests: since `1fb482080` only `kernel/test/loop.test.ts` differs (drift 1, justified). No conflict with `main`.
 
 **Executor and first reviewer.** The move is faithful and the record honest. Shared blind spot, the same as in S2a: evidence centred on "the tests stay green", so neither listed the group paths no test covers, and the executor's fuzz left out hooks, resets and resumes.
+
+## Execution — S2b merge gate (harness bench)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-27*
+
+Owner rule 13/12: a core-loop change needs a general harness bench vs main before merge. Run 27/12 05:13–06:52 on the home server's Qwen4 (same sampling as the 13–14/12 runs, INLINECAP 16000), public suite 22 tasks × 2 per arm, interleaved; images sha-checked 22/22 per arm; 0 timeouts / CONTENDED / INFRA.
+
+| /44 | Pass | Median turns | Median out tokens | Median wall | Summed wall |
+|---|---|---|---|---|---|
+| A main-f038f708 | 39 | 13.5 | 9.2k | 19.5 s | 1301 s |
+| B devkit-s2b-33ec0b12 | 38 | 16 | 9.3k | 21.5 s | 2295 s (1636 s without the longest run) |
+
+Flips (n=2): cancel-async-tasks A 2/2, B 0/2 (it flipped the other way on 14/12 and 26/12: a known coin-flip task); db-wal-recovery A 1/2, B 0/2 (known flaky); go-ledgerd A 1/2, B 2/2; password-recovery A 1/2, B 2/2. Reference noise at the same configuration: 34–41 (13/12 39; 14/12 36, 41, 39, 34; 26/12 S2a 38/39). Mean turns are lower in B (18.2 vs 20.8), input tokens 15.2M vs 22.4M; B's summed wall is dominated by two long PASS runs (py-bgraph 659 s, go-ledgerd 408 s), the opposite direction from 26/12.
+
+**Verdict: NEUTRAL** (a 1-pass difference inside the observed noise) → merge.
+
+**Deviation:** after the 27/12 security update and reboot of the home server, the rootless containers' bridge network could no longer reach the host through its internal alias; the bench proxy used the server's LAN address instead, identically for both arms.
