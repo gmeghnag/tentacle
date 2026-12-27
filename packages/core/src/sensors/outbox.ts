@@ -21,6 +21,7 @@
  */
 import {
   SENSOR_BATCH_MAX_VALUES,
+  SENSOR_PUSH_MAX_BATCHES,
   SENSOR_PUSH_MAX_BYTES,
   type SensorAck,
   type SensorBatch,
@@ -61,6 +62,13 @@ export interface OutboxState {
   readonly entries: readonly OutboxEntry[];
   readonly bytes: number;
   readonly pendingGap: Readonly<Record<string, true>>;
+  /**
+   * The computer id of the last `resync` (S5, defect 2). Only a resync with the
+   * SAME target may drop `seq ≤ hw` — those entries were sent there and the ack
+   * was lost (F4). Absent (a fresh/reinstalled outbox) or different ⇒ the
+   * entries cannot have reached that daemon, so they are re-sequenced.
+   */
+  readonly target?: string;
 }
 
 export function emptyOutbox(): OutboxState {
@@ -179,6 +187,7 @@ export function append(
   else if (needsGap) pendingGap[key] = true;
   return {
     state: {
+      ...state,
       nextSeq,
       entries: [...state.entries, ...added],
       bytes: state.bytes + added.reduce((sum, entry) => sum + wireBytes(entry.batch), 0),
@@ -221,11 +230,48 @@ export function ack(state: OutboxState, acks: readonly SensorAck[]): OutboxState
 }
 
 /**
- * Apply `sensor/state`'s answer (F13/F-reinstall). `[]` trims nothing — the
- * daemon holds nothing, so everything retained is resent.
+ * Apply `sensor/state`'s answer from computer `target` (F13/F-reinstall). `[]`
+ * trims nothing — the daemon holds nothing, so everything retained is resent.
+ *
+ * Same `target` as the last resync ⇒ `seq ≤ hw` was sent there (a lost ack,
+ * F4): dropped. Otherwise (fresh outbox, other computer) those entries cannot
+ * be on that daemon, so every remaining entry of the key is RE-SEQUENCED from
+ * `hw + 1`, in order — never dropped (S5, defect 2).
  */
-export function resync(state: OutboxState, acks: readonly SensorAck[]): OutboxState {
-  return applyHighWater(state, acks);
+export function resync(
+  state: OutboxState,
+  acks: readonly SensorAck[],
+  target: string,
+): OutboxState {
+  if (state.target !== undefined && state.target === target) {
+    return applyHighWater(state, acks);
+  }
+  const highWater = new Map<string, number>();
+  for (const a of acks) {
+    const key = outboxKey(a.sensor, a.channel);
+    highWater.set(key, Math.max(highWater.get(key) ?? 0, a.seq));
+  }
+  const nextSeq: Record<string, number> = { ...state.nextSeq };
+  for (const [key, hw] of highWater) nextSeq[key] = Math.max(nextSeq[key] ?? 0, hw + 1);
+  // Consecutive seqs from `hw + 1` for every entry of a key the daemon knows,
+  // in queue order (oldest first), so the per-key order is preserved.
+  const cursor = new Map<string, number>();
+  for (const [key, hw] of highWater) cursor.set(key, hw + 1);
+  const entries = state.entries.map((entry) => {
+    const key = outboxKey(entry.batch.sensor, entry.batch.channel);
+    const at = cursor.get(key);
+    if (at === undefined) return entry;
+    cursor.set(key, at + 1);
+    nextSeq[key] = Math.max(nextSeq[key] ?? 0, at + 1);
+    return at === entry.batch.seq ? entry : { ...entry, batch: { ...entry.batch, seq: at } };
+  });
+  return {
+    ...state,
+    nextSeq,
+    entries,
+    bytes: entries.reduce((sum, entry) => sum + wireBytes(entry.batch), 0),
+    target,
+  };
 }
 
 /**
@@ -282,19 +328,23 @@ export function expire(
 }
 
 /**
- * The oldest batches that fit one `sensor/push` call, never splitting one.
- * Oldest-first, so a full budget always makes progress (append guarantees the
- * first entry fits a full budget).
+ * The oldest batches that fit one `sensor/push` call, never splitting one:
+ * at most `budgetBytes` and `maxBatches` (the daemon's schema cap, S5 defect 1).
+ * The FIRST entry is always taken whatever the budget (rev 1, finding 2):
+ * `append` guarantees it fits a full push, so a shrunk budget makes a push
+ * small, never empty.
  */
 export function nextPush(
   state: OutboxState,
   budgetBytes: number = SENSOR_PUSH_MAX_BYTES,
+  maxBatches: number = SENSOR_PUSH_MAX_BATCHES,
 ): { batches: SensorBatch[]; bytes: number } {
   const batches: SensorBatch[] = [];
   let bytes = 0;
   for (const entry of state.entries) {
+    if (batches.length >= maxBatches) break;
     const size = wireBytes(entry.batch);
-    if (bytes + size > budgetBytes) break;
+    if (batches.length > 0 && bytes + size > budgetBytes) break;
     batches.push(entry.batch);
     bytes += size;
   }

@@ -14,7 +14,10 @@
  * Rules this module owns, all decided here so they are testable without a
  * simulator:
  * - `suspend()` closes the LIVE channel (the client then treats it as a drop)
- *   and holds the next dial;
+ *   and holds the next dial — UNLESS a hold is active (`hold(ms)` /
+ *   `holdWhile()`): then the socket stays up and dials go through;
+ * - when the LAST hold ends while suspended, the live channel is closed:
+ *   suspended with no hold means no live socket (S5 Design 3);
  * - `resume()` releases the ONE dial that is waiting; `suspend()`/`resume()` are
  *   idempotent (iOS delivers `inactive` then `background`, and `active` twice);
  * - a channel that arrives while suspended is CLOSED and never handed out
@@ -74,6 +77,14 @@ export interface ForegroundGate {
    * — this gate never holds a socket for a person who has walked away.
    */
   hold(ms: number): () => void;
+  /**
+   * An UNTIMED hold (docs/feat/mobile-sensors.md S5 Design 3): the caller takes
+   * it when its condition becomes active (sensor recording on a bundle that
+   * records in the background) and calls the returned release when it ends.
+   * Same counter and same rules as `hold(ms)`; no timer, so the caller must
+   * release on every way out (F-S5-16). Idempotent release.
+   */
+  holdWhile(): () => void;
 }
 
 export function createForegroundGate(
@@ -112,6 +123,48 @@ export function createForegroundGate(
       });
     }
     return held;
+  }
+
+  /** Suspended with no hold: park the next dial and drop the live socket. */
+  function closeLive(): void {
+    void hold(); // armed before the close, so a dial in flight waits, not dials
+    const live = current;
+    current = null;
+    live?.close();
+  }
+
+  /** Take one hold; the returned release is idempotent and ends it. */
+  function takeHold(ms: number | null): () => void {
+    holds += 1;
+    // A dip in the middle of the hold: `resume` hands a parked dial back
+    // (there is none: while suspended a dial waits for `resume`), so the only
+    // thing to do is to NOT park the dial this hold exists for.
+    if (suspended) {
+      releaseHold();
+    }
+    let released = false;
+    let ownsTimer: unknown;
+    const finish = (): void => {
+      if (released) {
+        return;
+      }
+      released = true;
+      holds = Math.max(0, holds - 1);
+      if (ownsTimer !== undefined) {
+        holdTimers.delete(ownsTimer);
+        clock.clearTimeout(ownsTimer);
+      }
+      // The last hold ended while the app is in the background: no task needs
+      // the socket any more, so it goes (S5 Design 3).
+      if (holds === 0 && suspended) {
+        closeLive();
+      }
+    };
+    if (ms !== null) {
+      ownsTimer = clock.setTimeout(finish, ms);
+      holdTimers.add(ownsTimer);
+    }
+    return finish;
   }
 
   function releaseHold(): void {
@@ -153,10 +206,10 @@ export function createForegroundGate(
         return; // `inactive` then `background`: the same state, once
       }
       suspended = true;
-      void hold(); // armed before the close, so a dial in flight waits, not dials
-      const live = current;
-      current = null;
-      live?.close();
+      if (holds > 0) {
+        return; // a background task holds the socket open: keep it (S5)
+      }
+      closeLive();
     },
     resume(): void {
       if (!suspended) {
@@ -169,28 +222,10 @@ export function createForegroundGate(
       return suspended;
     },
     hold(ms: number): () => void {
-      holds += 1;
-      // A dip in the middle of the hold: `resume` hands a parked dial back
-      // (there is none: while suspended a dial waits for `resume`), so the only
-      // thing to do is to NOT park the dial this hold exists for.
-      if (suspended) {
-        releaseHold();
-      }
-      let released = false;
-      const finish = (): void => {
-        if (released) {
-          return;
-        }
-        released = true;
-        holds = Math.max(0, holds - 1);
-        if (ownsTimer !== undefined) {
-          holdTimers.delete(ownsTimer);
-          clock.clearTimeout(ownsTimer);
-        }
-      };
-      const ownsTimer = clock.setTimeout(finish, ms);
-      holdTimers.add(ownsTimer);
-      return finish;
+      return takeHold(ms);
+    },
+    holdWhile(): () => void {
+      return takeHold(null);
     },
   };
 }

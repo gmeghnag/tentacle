@@ -45,6 +45,12 @@ export interface ComputerMemory<Link> {
    * authenticate (F9). Injected, so nothing here imports the Keychain.
    */
   readonly pushDirectory?: () => Promise<unknown>;
+  /**
+   * The sensor runtime (docs/feat/mobile-sensors.md S5, F-S5-7): its link to
+   * this computer was dialled with the old record's key, so it closes, and the
+   * target is resolved again from the store.
+   */
+  readonly sensors?: { forgetComputer(computerId: string): void };
 }
 
 /**
@@ -72,6 +78,7 @@ export async function forgetComputer<Link>(
   // feeds that carried them both belong to the pairing (model-artifacts D9).
   memory.artifactCache?.forgetComputer(id);
   memory.feeds?.forgetComputer(id);
+  memory.sensors?.forgetComputer(id);
 }
 
 /**

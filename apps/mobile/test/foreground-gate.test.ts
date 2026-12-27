@@ -268,6 +268,87 @@ describe("hold(ms): one dial through a background task", () => {
     second();
     h.gate.resume();
   });
+
+  // ── S5 (docs/feat/mobile-sensors.md, Implementation — S5, Design 3) ──
+  /** Dial once (not suspended) and return the live channel's name. */
+  async function liveChannel(h: ReturnType<typeof timedHarness>): Promise<void> {
+    const dialling = h.gate.dial();
+    await flush();
+    h.open(h.count() - 1);
+    await dialling;
+  }
+
+  test("S5: holdWhile then suspend ⇒ the live socket is NOT closed, a redial is not parked", async () => {
+    // Mutation: `suspend` ignores `holds` (the pre-S5 code) → c0 closed.
+    const h = timedHarness();
+    await liveChannel(h);
+    const release = h.gate.holdWhile();
+    h.gate.suspend();
+    expect(h.closed).toEqual([]);
+    const redial = h.gate.dial();
+    await flush();
+    expect(h.count()).toBe(2); // not parked behind `resume`
+    h.open(1);
+    await redial;
+    expect(h.closed).toEqual([]);
+    expect(h.timers).toHaveLength(0); // untimed: its caller ends it
+    release();
+  });
+
+  test("S5: the last release while suspended closes the socket and the next dial parks", async () => {
+    // Mutation: release does not close → c0 stays open in the background.
+    const h = timedHarness();
+    await liveChannel(h);
+    const release = h.gate.holdWhile();
+    h.gate.suspend();
+    release();
+    expect(h.closed).toEqual(["c0"]);
+    release(); // idempotent
+    expect(h.closed).toEqual(["c0"]);
+    let settled = false;
+    const parked = h.gate.dial().then(() => {
+      settled = true;
+    });
+    await flush();
+    expect(h.count()).toBe(1);
+    expect(settled).toBe(false);
+    h.gate.resume();
+    await flush();
+    h.open(1);
+    await parked;
+  });
+
+  test("S5: a release while NOT suspended leaves the foreground socket open", async () => {
+    // Mutation: release closes regardless of `suspended` → c0 closed in the foreground.
+    const h = timedHarness();
+    await liveChannel(h);
+    const release = h.gate.holdWhile();
+    release();
+    expect(h.closed).toEqual([]);
+  });
+
+  test("S5: hold(ms) then suspend ⇒ not closed; its expiry while suspended ⇒ closed", async () => {
+    // Mutation: `suspend` ignores `holds` → closed at once; expiry does not close → never.
+    const h = timedHarness();
+    await liveChannel(h);
+    h.gate.hold(20_000);
+    h.gate.suspend();
+    expect(h.closed).toEqual([]);
+    h.fire();
+    expect(h.closed).toEqual(["c0"]);
+  });
+
+  test("S5: holdWhile + hold(ms) overlap ⇒ closed only after both end", async () => {
+    const h = timedHarness();
+    await liveChannel(h);
+    const untimed = h.gate.holdWhile();
+    h.gate.hold(20_000);
+    h.gate.suspend();
+    h.fire();
+    expect(h.closed).toEqual([]);
+    untimed();
+    expect(h.closed).toEqual(["c0"]);
+  });
 });
 
 describe("foregroundAction (fix/mobile-connect-latency — T7)", () => {

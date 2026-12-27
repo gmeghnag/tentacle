@@ -210,6 +210,28 @@ describe("forgetComputer drops that computer's artifacts (D9)", () => {
   });
 });
 
+// docs/feat/mobile-sensors.md S5 (F-S5-7): a removed or re-paired computer's
+// sensor link closes with it — it was dialled with the old record's key.
+describe("forgetComputer closes the sensor link (S5, F-S5-7)", () => {
+  test("the sensors hook is called under the id, before the caller's next step (mutation: drop the call → red)", async () => {
+    const a = app({ id: "c1", deviceKey: "KEY-1" });
+    const forgotten: string[] = [];
+    const memory = {
+      ...a.memory,
+      sensors: {
+        forgetComputer: (id: string) => {
+          forgotten.push(`sensors:${id}`);
+        },
+      },
+    };
+    await withForgottenRecord(memory, "c1", async () => {
+      forgotten.push("then");
+      return undefined;
+    });
+    expect(forgotten).toEqual(["sensors:c1", "then"]);
+  });
+});
+
 // docs/feat/mobile-notifications.md Design 6 / N4: the extension's copy of the
 // paired computers follows every store change.
 describe("the push directory follows the store (N4)", () => {

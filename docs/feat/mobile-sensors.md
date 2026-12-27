@@ -1358,3 +1358,111 @@ Plan only, no code: no gate to re-run. Every new citation in revision 1 was chec
 **On-device checks for the owner:** the plan's 1–13 (*On-device checks for the owner*), on a second device or with a temporary bundle id. Nothing goes on the App Store iPhone.
 
 **Planner behaviour:** all findings closed with citations. Finding 4 was rebutted with evidence, correctly. No scope creep.
+
+## Execution — S5
+
+*— claude-opus-5-5, 2026-12-27*
+
+Branch `feat/mobile-sensors-native`, on `3b183f237`. Executed as planned (Implementation — S5, revision 1, plan review round 2 APPROVE). Nothing was installed on the owner's iPhone.
+
+**Open owner questions, taken PROVISIONALLY (both reversible):**
+- **Q14 → the recommendation:** no dev harness in S5. The device checks run together with S6's (S6 adds the UI). The task stays in `execution` until that run is recorded (AGENTS §10 live use). Reversible: a harness can still be added in S6 or before it.
+- **Q15 → the recommendation:** no refill after a `serve` restart. After a restart the model sees data from the restart onward; the journey pins that the UNACKED tail is resent. Reversible: `retainAckedMs` in a later slice.
+
+**Repro (the capability is missing on `3b183f237`):** the plan's `.tentacle/tmp/mobile-sensors-s5-plan/repro.ts` defects, shown again as red tests: `nextPush` on 2 160 batches returns 2 160 (the schema refuses the push); a fresh outbox meeting `hw = 500` keeps 0 of 3 entries. `RemoteClient` has no `sensorPush`/`sensorState` (`TypeError: … is not a function`); the gate has no `holdWhile`; nothing in the app calls the bridge.
+
+**As built, in the plan's file order:**
+1. **Core** `packages/core/src/sensors/outbox.ts`:
+   - `nextPush(state, budget, maxBatches = 256)` (`:337`): it stops at whichever cap comes first, and it always takes the FIRST entry (rev 1a′).
+   - `OutboxState.target?` (`:71`); `resync(state, acks, target)` (`:241`): the same target ⇒ drop `seq ≤ hw` (F4); otherwise every entry of a key the daemon knows is re-sequenced from `hw + 1`, in order, with the counter raised.
+   - **Drift (a real bug found while wiring the uploader):** `append` rebuilt the state without `...state` (`:190`), so `target` was lost at the first append. The next same-computer resync then re-sequenced instead of trimming. Fixed; new test "the target survives append, ack and expire".
+2. **Client** `packages/client/src/remote-client.ts:1628, :1638`: `sensorPush`, `sensorState`, shaped like `pushRegister`.
+3. **Gate** `apps/mobile/src/foreground-gate.ts`: `holdWhile()` (`:227`) and one shared `takeHold` (`:137`). `suspend()` keeps `current` while `holds > 0` (`:209`). The last release while suspended closes it (`:159`). `ComputerLink.holdWhile` (`apps/mobile/src/connection.ts:181, :577`). *Drift:* this `ComputerLink` member was not in the Files list; the sensor link needs it to reach the gate.
+4. **Native** `modules/tentacle-sensors/ios/TentacleSensorsModule.swift:43`: `AsyncFunction("protect").runOnQueue(.main)`. It creates a missing directory, sets `.completeUntilFirstUserAuthentication` and `isExcludedFromBackup`, and reads them back. Port: `sensor-native.ts` (`protect`, `ProtectResult`), `sensor-native-expo.ts`, and `test/fake-sensor-port.ts` (records the calls).
+5. **New** `apps/mobile/src/`:
+   - `sensor-uploader.ts`, the pure `stepUploader` (`:293`). Inside it: `decide` (`:591`), `sendable` (`:509`, persist-before-push by the landed write's per-key `nextSeq` and target), `refuseInvalid` (`:522`, local validation only; the next queued batch of the key carries the gap) and `onCallError` (`:473`). It has three persistence modes; `memory` runs `expire` without a write.
+   - `sensor-outbox-store.ts` (`:146`): one file `<document>/sensors/outbox.json` `{schemaVersion: 1, outbox}`, tmp + rename, `refused`/`corrupt`/`storage-locked`, each entry validated, `afterWrite` = native `protect`.
+   - `sensor-link.ts` (`openSensorLink` `:116`, `callErrorKind` `:62`): its own diagnoser (the caller keeps one per target, so a failed first dial's `revoked` stays readable), open ⇒ `holdWhile` ⇒ `suspend`, a 30 s call deadline (`SensorCallTimeout`).
+   - `sensor-recorder.ts`: the pure `stepRecorder` (`:98`, `wantHold` `:86` = recording ∧ background ∧ target ∧ not stopped; `wantLink` `:91`) and the injected runtime `createSensorRecorder` (`:193`, `reconcile` `:338`: release before close, the hold before the suspend, open backoff 2 s → 60 s, a link idle 30 s is closed).
+   - `sensor-recorder-expo.ts` (`:44`), the ONLY binder: port, `AppState`, expo fs, Keychain target, `openComputer`.
+   - `sensor-target-store.ts` (the `*-settings-store` shape; `resolveSensorTarget`).
+6. **App** `apps/mobile/App.tsx`: `dialDeps(id)` (`:876`) is shared by `LINKS.open` (`{...dialDeps(id), diagnosis: diagnoserFor(id)}`) and the sensor link (no diagnoser). `SENSORS` (`:990`) is created at module load when the native module exists. `MEMORY.sensors` (`:1008`). `computer-memory.ts:81`: `forgetComputer` calls `memory.sensors?.forgetComputer(id)`. That closes the link and resolves the target again.
+7. **Log** `apps/mobile/src/app-log.ts:76`: a new kind `sensors`. Its events are `open`/`link`/`resync`/`push`/`persist`/`load`/`protect`/`note`, with counts, seqs and enums only (never a sample). *Drift:* not in the Files list, but owner checks 2, 11 and 12 need it.
+8. **Tests**:
+   - new: `packages/client/test/sensor-client.test.ts`; in `apps/mobile/test/`: `sensor-uploader`, `sensor-outbox-store`, `sensor-recorder`, `sensor-link`, `sensor-target-store`, `sensor-journey`, plus the helper `sensor-memory-fs.ts`;
+   - additions to `outbox.test.ts`, `foreground-gate.test.ts`, `computer-memory.test.ts` and `sensor-wiring.test.ts` (S5 pins);
+   - pins updated on purpose: `sensor-wiring.test.ts:136` counts 7 `AsyncFunction`s (S4's 6 + `protect`), and `pairing-guards.test.ts` lists `sensor-recorder-expo.ts` among the Keychain wiring files.
+
+No protocol, daemon, tools, cli or tui source changed. No `protocol.d/` note, no changelog fragment (S6). `SENSORS_SHIPPABLE` is still `false`.
+
+**Red first, then the named mutations (each applied once, seen red, reverted).** New modules were first run against a STUB that exports the API but does nothing, so the red is on assertions, never on an import:
+
+| File | Red first | Mutation → red |
+|---|---|---|
+| `outbox.test.ts` | 16 pass 6 fail; then the `append` bug: 22/1 | no count cap → 2; drop regardless of target → 3; re-sequence in reverse order → 3; break before the first entry → 1 |
+| `sensor-client.test.ts` | 0/3 (`not a function`: an API addition) | — |
+| `foreground-gate.test.ts` | 10 pass 5 fail (`hold(ms)`+`suspend` on the assertion; `holdWhile` absent) | `suspend` ignores holds → 3; release does not close → 3; release closes while not suspended → 1. The ten earlier tests and `notification-answer.test.ts` are green **unchanged** (45/45) |
+| `sensor-uploader.test.ts` | stub: 0 pass 20 fail | skip persist-before-push → 3; `MethodNotFound` on a timer → 1; local drop without a gap → 1; drop the pre-load re-append → 1; push while the resync is outstanding → 3 (see below) |
+| `sensor-outbox-store.test.ts` | stub: 0/9 | a read error as empty → 1; write a refused file → 2; keep an invalid entry → 1 |
+| `sensor-recorder.test.ts` | stub: 0/9; then 8/1 (the idle bug, below) | hold regardless of `background` → 1; skip the release on stop → 2 |
+| `sensor-link.test.ts` + S5 pins | written after the code, proven by mutation | entitlement `NSFileProtectionComplete` in `app.json` → 1; `diagnoserFor` in `SENSORS` → 1; `client` on `SensorLink` → 1; suspend before hold → 3 (unit, pin, recorder's one-dial test) |
+| `computer-memory.test.ts` | 16/1 | (the red is the missing call) |
+| `sensor-target-store.test.ts` | written after the code | chosen without the paired check → 1 |
+| **`sensor-journey.test.ts`** (8) | a recorder that never pushes (the pre-S5 state) → "load-bearing" red (`until hwOf ≥ 8` times out) | the sensor link = the MAIN link (the hold on the main gate) → "load-bearing" red: the audience never reaches `clients 0`; `resync` drops whatever the target → "the computer changes" red (`toEqual`); skip persist-before-push → "the phone killed after a send" red on the final `toEqual` (B deduped as old) |
+
+Three mutations survived their first test, and were fixed honestly:
+- **Push before resync.** Removing only `s.synced` from the push guard is an EQUIVALENT mutant: the resync is always issued first and blocks through `inFlight`. A test "a failed resync sends no push" was added. The real mutation (push while the resync is outstanding) is red, 3 fail.
+- **The `app.json` pin was vacuous.** `toHaveProperty("com.apple.developer.default-data-protection")` reads the dots as a path. It is now a key list plus a text check, and red under the mutation.
+- **The kill-after-send variant stayed green under the mutation** as first written. The file was absent, so the reload had no target and re-sequenced: the target rule already covers that case. The test now starts from a landed file naming the target, the case persist-before-push exists for, and it is red.
+
+**The journey** (`sensor-journey.test.ts`) runs on a real `SessionHost` + `SensorStore`, the `/e2e` device route, the phone's real `openComputer` over Noise, the real recorder, `FakeSensorPort` and a memory fs.
+- The main link creates and attaches a session.
+- Recording takes the sensor link's `holdWhile`, and both links are suspended.
+- The push observer then reports `clients 0`, with the phone not among `devices`, while the store's high-water keeps rising.
+- `sensor_read {hr, 3 min}` gives an avg within ±1 bpm of the fixture, plus a `coverage … of … s` line.
+- The sensor link's frames, tapped on the plaintext side (`RpcPeer.request/notify` by owning client), are exactly `initialize`, `sensor/push`, `sensor/state`.
+- The daemon's configDir gets no sensor file.
+- The variants are: token principal ⇒ `Unauthorized`; no store ⇒ `unsupported`, with the queue kept; socket killed mid-push ⇒ each sample exactly once; the phone killed after a send ⇒ no seq reused; a fresh `SensorStore` + drop mid-push ⇒ the unacked tail resent; target → a second daemon already at `hw 500` ⇒ the queue lands above it, none lost; revoke ⇒ `revoked`, with no dial after the denied handshake (polled 300 ms).
+
+Review nit (b) applied: every wait is `until`/`poll`, never a sleep.
+
+**Other drift, and why:**
+- **Recorder idle window (a real bug, found red):** the 30 s idle window started at construction, so `setTarget` alone opened an UNHELD background link before recording. Then the hold came after the suspend, and the first socket was lost. The window now starts only after the runtime was busy.
+- **A retry after `link`/`timeout`/`other`, or an `InvalidParams` halving, is due at once** when its backoff ends (`drain: true`), not one push interval later. The plan was silent on this; without it, a 2 s backoff waited 10–60 s.
+- **The client has no per-call timeout**, so the `timeout` class needed one. `sensor-link.ts` wraps each `sensor/*` call in 30 s (`SensorCallTimeout`).
+- **The `unsupported`/`error` retry is "at the next `linkUp`"**, as planned. A HELD link that never drops gets no `linkUp`, so a schema-drift `error` waits for the next reconnect or a new target. S6 must show `error` prominently (review nit a).
+- **The journey's attach:** the push observer hears the ordinary attach path, not the create. So the main link re-attaches through a suspend/resume, which is the app's own path. The device route writes `devices/seen/<id>`; the assertion checks that new files carry no strap id or `sensor`.
+- **No battery logger.** The plan's battery protocol reads `UIDevice.batteryLevel` from the app log "as S0 did", but S0's logger was in the throwaway build, and S5's Files list has none. The owner reads battery % from Settings → Battery, below. If 1 %-step resolution is too coarse, a 5-min battery line in the `sensors` log is a one-file follow-up.
+
+**Gate:**
+- `bun run check`: exit 0. Typecheck clean; `biome check` 4128 files, no fixes; tests **30888 pass · 29 skip · 0 fail**. The 29 skips are the same as S4's run (the opt-in families). The new tests add no skip, `if` or `todo`.
+- `bun run test:swift`: 68 tests, 0 failures.
+
+**iOS build** (S4's command; logs in `.tentacle/tmp/mobile-sensors-s5/`): `TENTACLE_SENSORS_DEV=1 expo prebuild -p ios --no-install --clean`, `pod install` (`Installing TentacleSensors (1.0.0)`), then `xcodebuild … -configuration Debug -sdk iphonesimulator ARCHS=arm64` with `XCODE_XCCONFIG_FILE=apps/mobile/e2e/sim-arch.xcconfig`, `CODE_SIGNING_ALLOWED=NO`: **BUILD SUCCEEDED**. The built `Info.plist` has `UIBackgroundModes = [bluetooth-central]`. No warning or error from `modules/tentacle-sensors/`.
+
+**Mobile e2e gate** (the touched screens are only the shell and the session list: S5 adds no screen): `bun run e2e:mobile --only 01-shell,02-session-list --udid 0FA4B51F-…` (iPhone 17 Pro, the default Release build) ⇒ **GATE PASS, 2/2**. The S5 wiring in `App.tsx` starts at launch without breaking either flow.
+
+**Simulator readback** (the dev build above, from the app log `Documents/tentacle-log.txt`): `sensors event=protect protection=none excluded=true`, then `sensors event=load result=absent entries=0`. The `sensors/` directory is created and carries the backup-exclusion xattr. `protection=none` is expected: the simulator has no Data Protection. So this proves the plumbing only; the class-C protection itself is a device check (11 below).
+
+**Owner questions taken provisionally (both reversible):** Q14 — no dev harness in S5; the device checks run together with S6's, which brings the Settings section that drives the recorder. Q15 — no refill after a `serve` restart: the window fills from the restart onward.
+
+**Unverified (needs the device):** everything on the device. That covers the held relay socket over a locked 60-min run, the class-C outbox write while locked (the simulator reads `none`), BLE delivery into the recorder, the phase after a real revoke, iOS throttling and Low Power Mode, and battery. No battery number exists yet.
+
+**On-device checks for the owner.** None was run by the agent, and nothing was installed on the owner's iPhone. Use a second device, or a temporary bundle id: `so.tentacle.app` would replace the App Store install. Prebuild with `TENTACLE_SENSORS_DEV=1`, and run together with S6 (Q14). The plan's checks 1–13 (*On-device checks for the owner*) stand as written. Where to read each:
+- **App log lines** (`sensors`):
+  - `event=push ok=…` (pushes ok/failed);
+  - `event=persist ok=…`: a not-saved write is `persist ok=false`, so check 11 means zero of those and persist count ≥ push count;
+  - `event=open` / `event=link` (redials);
+  - `event=protect`: on the device it must read `NSFileProtectionCompleteUntilFirstUserAuthentication excluded=true`;
+  - `event=resync`.
+- **Daemon:** `sensor_status` / `sensor_read` for coverage. The push gaps p50/p95/max come from the store's batch times.
+
+**Battery measurement** (the plan's protocol, with one change):
+- **Runs:** B0, R60, R10, R60-LPM, and optionally R60-off.
+- **Each run:** 60 min, start ≥ 80 %, not charging, Wi-Fi off, cellular only, locked in a pocket, no unlock, the same strap, the same `serve` via the relay. Note the iOS version.
+- **The change:** S5 has no battery logger (drift above). Read battery % at start and end from Settings → Battery, plus that run's per-app % and background minutes.
+- **Pass:** `R60 − B0 ≤ 5 %/h`. Write down a failing number, don't round it. If R60 fails, follow the plan's fallback order (120 s pushes → 30 s native flush → a kept socket vs one dial per push).
+
+**Status:** the task stays in `execution` until the owner's device run is recorded (§10 «Live use before done»).
+
+*— claude-opus-5-5, 2026-12-27*

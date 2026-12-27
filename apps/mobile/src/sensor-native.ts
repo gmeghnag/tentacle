@@ -120,4 +120,16 @@ export interface SensorPort {
   setRecording(on: boolean): Promise<void>;
   drain(): Promise<NativeBatches>;
   addListener(listener: (event: SensorPortEvent) => void): () => void;
+  /**
+   * Set the outbox file protection (`completeUntilFirstUserAuthentication`) and
+   * the backup exclusion on a file or directory URI, and read them back
+   * (docs/feat/mobile-sensors.md S5 Design 6). A missing directory is created.
+   */
+  protect(uri: string): Promise<ProtectResult>;
+}
+
+/** What `protect` read back (`protection` is the raw `FileProtectionType`, or `"none"`). */
+export interface ProtectResult {
+  readonly protection: string;
+  readonly excludedFromBackup: boolean;
 }

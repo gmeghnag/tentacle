@@ -13,6 +13,7 @@ import type {
   NativeBatches,
   NativeLink,
   NativeSensorInfo,
+  ProtectResult,
   SensorPort,
   SensorPortEvent,
   SensorSnapshot,
@@ -34,6 +35,7 @@ interface Native {
   forget(sensor: string): Promise<void>;
   setRecording(on: boolean): Promise<void>;
   drain(): Promise<NativeBatches>;
+  protect(uri: string): Promise<ProtectResult>;
 }
 
 function portOver(native: Native): SensorPort {
@@ -44,6 +46,7 @@ function portOver(native: Native): SensorPort {
     forget: (sensor) => native.forget(sensor),
     setRecording: (on) => native.setRecording(on),
     drain: () => native.drain(),
+    protect: (uri) => native.protect(uri),
     addListener(listener) {
       // The native side sends closed string unions; the port's types are the contract.
       const forward = (type: SensorPortEvent["type"]) => (body: object) =>

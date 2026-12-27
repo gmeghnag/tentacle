@@ -133,7 +133,7 @@ describe("threading: the main queue owns the hub (F-S4-14)", () => {
 
   test("every AsyncFunction runs on the main queue; no synchronous Function", () => {
     const fns = count(glue, "AsyncFunction(");
-    expect(fns).toBe(6);
+    expect(fns).toBe(7); // S4's six + S5's `protect`
     expect(count(glue, "}.runOnQueue(.main)")).toBe(fns);
     expect(glue).not.toMatch(/(?<!Async)Function\(/);
   });
@@ -191,5 +191,73 @@ describe("start-up order and link truth (Review — S4)", () => {
   test("a foreground skips start() on a driver that already streams (finding 3)", () => {
     expect(hub).toMatch(/\} else if !driver\.notifying \{\s*driver\.start\(\)\s*\}/);
     expect(code(read(IOS, "HrsDriver.swift"))).toContain("var notifying: Bool {");
+  });
+});
+
+// ── S5 (docs/feat/mobile-sensors.md, Implementation — S5): source pins ──────
+// Mutations, each applied once and seen red (Execution — S5):
+// - add `com.apple.developer.default-data-protection: NSFileProtectionComplete`
+//   to app.json → "app.json sets no default data protection";
+// - pass `diagnoserFor(id)` to the sensor link → "never the main diagnoser".
+describe("S5: the sensor link is session-less and separate", () => {
+  const SRC = join(APP, "src");
+  const link = code(read(SRC, "sensor-link.ts"));
+  const shell = code(read(SRC, "sensor-recorder-expo.ts"));
+
+  test("SensorLink has no `client` and sensor-link.ts names no session method", () => {
+    const iface = link.slice(link.indexOf("export interface SensorLink {"));
+    const body = iface.slice(0, iface.indexOf("\n}"));
+    expect(body).not.toMatch(/\bclient\b/);
+    expect(link).not.toMatch(/attachSession|openSession|newSession|session\//);
+  });
+
+  test("never the main diagnoser: sensor-link.ts and the shell never call diagnoserFor", () => {
+    expect(link).not.toContain("diagnoserFor");
+    expect(shell).not.toContain("diagnoserFor");
+    const app = code(read(APP, "App.tsx"));
+    const sensors = app.slice(app.indexOf("const SENSORS = createAppSensorRecorder("));
+    expect(sensors.slice(0, sensors.indexOf("});"))).not.toContain("diagnoserFor");
+  });
+
+  test("open order: holdWhile( before suspend( in openSensorLink", () => {
+    const open = link.slice(link.indexOf("export async function openSensorLink("));
+    const hold = open.indexOf("holdWhile()");
+    const suspend = open.indexOf("suspend()");
+    expect(hold).toBeGreaterThan(-1);
+    expect(suspend).toBeGreaterThan(hold);
+  });
+
+  test("only sensor-recorder-expo.ts binds the runtime and the native port", () => {
+    const offenders = files(SRC, /\.tsx?$/)
+      .concat([join(APP, "App.tsx")])
+      .filter((p) => !p.endsWith("sensor-recorder-expo.ts"))
+      .filter((p) => {
+        const text = read(p);
+        return (
+          /from "\.\/(src\/)?sensor-native-expo\.ts"/.test(text) ||
+          /createSensorRecorder\(/.test(code(text))
+        );
+      })
+      .filter((p) => !p.endsWith("sensor-recorder.ts"))
+      .map(rel);
+    expect(offenders).toEqual([]);
+  });
+
+  test("app.json sets no default data protection (the class-C default stays)", () => {
+    const appJson = JSON.parse(read(APP, "app.json")) as {
+      expo: { ios?: { entitlements?: Record<string, unknown> } };
+    };
+    // A key list, not `toHaveProperty`: that reads the dots as a path (vacuous).
+    expect(Object.keys(appJson.expo.ios?.entitlements ?? {})).not.toContain(
+      "com.apple.developer.default-data-protection",
+    );
+    expect(read(APP, "app.json")).not.toContain("default-data-protection");
+  });
+
+  test("protect sets completeUntilFirstUserAuthentication and the backup exclusion", () => {
+    const glue = code(read(IOS, "TentacleSensorsModule.swift"));
+    const protect = glue.slice(glue.indexOf('AsyncFunction("protect")'));
+    expect(protect).toContain(".completeUntilFirstUserAuthentication");
+    expect(protect).toContain("isExcludedFromBackup = true");
   });
 });

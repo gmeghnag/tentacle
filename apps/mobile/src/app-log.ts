@@ -67,7 +67,13 @@ export type AppLogKind =
    * The push path, one line per step (docs/fix/mobile-push-permission-never-asked.md):
    * step names, answers, `ms`, failure classes. Never the token or a key.
    */
-  | "push";
+  | "push"
+  /**
+   * The sensor runtime (docs/feat/mobile-sensors.md S5): link opens, resyncs,
+   * pushes, writes and their outcomes — counts, seqs and short enums only,
+   * never a sample value. What the owner's locked-run checks read.
+   */
+  | "sensors";
 
 /** What a field may hold: a number, a boolean, or a short enum/id-shaped string. */
 export type AppLogField = number | boolean | string;
