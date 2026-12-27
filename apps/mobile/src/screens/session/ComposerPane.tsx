@@ -217,7 +217,7 @@ export const ComposerPane = memo(function ComposerPane({
         onMic={() => actions.current.tapMic()}
         micCaption={voiceView.caption}
         modelChip={view.modelChip}
-        onModelChip={() => void actions.current.controller.tapModelChip()}
+        onModelChip={() => actions.current.tapModelChip()}
         onPhoto={() => actions.current.openAttach()}
         focusKey={steerFocus}
         bottomPadding={bottomPadding}

@@ -1,6 +1,6 @@
 # feat/mobile-model-chip — The model as a filled pill next to «+» in the phone composer
 
-> **Status:** implementation (revision 2, awaiting approval; needs the owner OK on the secondary word)
+> **Status:** execution (live use on the phone pending)
 > **Branch:** `feat/mobile-model-chip`
 > **Size:** M · **Blast:** contained (mobile UI; no protocol, daemon or persistence change) · **Suited:** Sonnet executes; standard in-context Review
 > **Changelog:** `changelog.d/mobile-model-chip.changed.md` (one bullet: the model moves from the session header to a pill in the composer)
@@ -126,6 +126,40 @@ Red before green (§9): the new tests are written first against the missing modu
 8. Header — **accepted**: `headerSubtitle` pure + test on it (Design 7).
 
 **Notes / debt (for the owner):** the dimmed secondary word is an id-derived qualifier, not an «effort» — a real effort word needs a protocol/daemon field (separate task); i18n is a single constant, not a locale table, because the app has none yet.
+
+## Execution
+
+*— claude-sonnet-5-5, 2026-12-27*
+
+**As built, in order** (narrow test file per slice, red first):
+
+1. `apps/mobile/src/model-chip.ts` + `test/model-chip.test.ts` — written first, red on the missing module; mutation (`chipPress` always `open-models`) → 1 fail, reverted. `splitModelName` is composed on `shortModel`; no date stripping.
+2. `chat-header.ts` `headerSubtitle` + test (folder only, invisible without a folder).
+3. `session-view.ts`: `headerModel` KEPT for the hub (review finding 1); new `modelChip`, `modelToast`. `session-store.ts`: `view.headerModel` → `["hub"]`, new `view.modelChip`/`view.modelToast` → `["composer"]` (the existing «table covers every field» test went red until these existed).
+4. `session-screen-controller.ts`: `canSwitchModel()` before `commands()` (read at emit), `tapModelChip()`, toast state + one timer (`toastMs`, default 2.5 s), injected `announce` (wired in `App.tsx` to `AccessibilityInfo.announceForAccessibility`). Tests in `session-screen-model.test.ts` (switchable opens sheet; locked → toast, no sheet, announced, expires; repeat tap restarts; dispose clears; pill follows a landed switch).
+5. UI: `ui/ModelChip.tsx`, `ui/Toast.tsx`, `ui/Composer.tsx` (leading cluster «+» + pill in both shapes; compact `marginLeft` = 38 + measured pill width; `modelChipMaxWidth(useWindowDimensions)`), `ComposerPane.tsx`, `HeaderPane.tsx` (folder only).
+6. `e2e/flows/55b-model-chip.yaml` registered in `e2e/run.ts` (list + `HUBITEM_ID`); `changelog.d/mobile-model-chip.changed.md`.
+
+**Drift from the Implementation (and why):**
+- **The picker lives INSIDE the Commands sheet** (`SessionScreen.tsx` comment at `modelFromCommands`; `SheetsPane.tsx:135`). Calling `controller.openModels()` alone showed nothing (the first M1 run of flow 55b failed exactly there: `model-sheet` not visible, screenshot showed the pill but no sheet). Fix: new `actions.tapModelChip` in `SessionScreen.tsx` opens the Commands sheet first when the pill is not locked, then `tapModelChip()`; a locked pill only raises the toast. Not in the plan; the plan said «reuse the existing picker» and the existing picker is a Commands-sheet state.
+- `test/composer-field-layout.test.ts` pinned the old style name `plusCompact` → updated to `plusInCluster` and a new test pins the cluster (after the `TextInput`, «+» inside, pill after «+»).
+- `tools/mockup-kit/kit.css` referenced the removed `plusCompact` tokens → moved to the cluster tokens, `bun run mockup-kit` regenerated `generated/*` (drift test).
+- **All iOS builds/simulator/Maestro ran on the M1** (owner rule 27/12, after my first local build was stopped): `E2E_REMOTE_HOST=… scripts/e2e-gate.sh --remote-only --only 55b-model-chip`, sim `6B4D21E3` (iPhone 17 Pro, 402 pt). The planned simulator `0FA4B51F` was therefore not used. The M1 sim was shut down at the end; nothing left running here.
+- Locked + long name could not be reached on the harness (its daemon always offers `models`, its model is `mock-model`). For those two shots I built a THROWAWAY variant (`canSwitchModel()` → false, model `qwen3.8-27b-nvfp4-instruct:high`, a screenshot-only flow); it was run once and reverted; none of it is committed.
+- The mic circle is absent in every shot: the harness's voice is unavailable, so `mic` is `hidden` (existing behaviour, unrelated). The mockup draws it.
+
+**QA screenshots** (`.tentacle/tmp/mobile-model-chip/qa/`, gitignored, copied from the M1; compared with `variante-A.png`):
+- `light-rest.png` — composer at rest, header = title + folder only (frame 1 of the mockup: «+», filled pill in the «+» tint, 32 pt, no chevron, hint after it). ✔
+- `dark-rest.png` — the same in dark. ✔
+- `light-draft.png`, `dark-draft.png` — 3-line draft with keyboard: pill stays beside «+» on the line under the input, send at the right (frame 3). ✔
+- `light-long.png` — `qwen3.8-27b-nv…` + dimmed `high`, tail «…», input keeps «Message tentacle» (frame 2). ✔
+- `light-locked-toast.png` — dimmed pill + toast «Model is set by this session» above the composer, no sheet (frame 4). ✔
+- Not captured: the Model sheet opened from the pill (flow 55b asserts it; the first run's failure and the second's pass are the evidence), Dynamic Type at the largest size, a second wide device. Unverified: those two layouts; verify by running the same flow with the sim's content size set to AX5.
+- Differences found vs the mockup: none needing a fix (the mockup's «sonnet high» effort word is the owner-approved gap: the pill shows the id's own `:tag`, here `high`, else nothing).
+
+**Gate:** `bun run typecheck` and `bun run lint` green; `bun run check` green (typecheck incl. apps/mobile, lint, 30947 pass, 0 fail). Flow 55b: FAIL once (sheet not opened, drift above), then PASS on the M1 (62 s). One unrelated flaky test (`model/streamChunked … leading edge`, a 200 ms timing test) failed in the first full run and passes alone (`bun test packages/transport` 453 pass).
+
+**Live use on the real target:** not done — no physical device (rule); the simulator run above is the only end-to-end use. The task stays in `execution` until the owner tries it on the phone.
 
 ## Plan review
 
