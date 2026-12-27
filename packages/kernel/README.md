@@ -107,6 +107,8 @@ run (the `system` option excluded), why it stopped, and the summed tokens.
   `run.result` rejects with the same error.
 - `maxRounds` caps the model rounds; at the cap the model gets one last round
   with no tools to give its answer (`stop: "max_rounds"`). Default unlimited.
+- The sampling options (`temperature`, `topP`, …) override the model's for
+  this call: see [Sampling](#sampling).
 
 ## Messages
 
@@ -175,14 +177,41 @@ given the schema's input side (a field with a default is optional to it).
 ## Models
 
 ```ts
-createOpenAICompatible({ baseURL, model, apiKey?, fetch?, maxTokens?, temperature?, reasoningEffort?, retry? })
-createAnthropic({ model, apiKey, baseURL? /* https://api.anthropic.com/v1 */, fetch?, maxTokens?, temperature?, retry? })
+createOpenAICompatible({ baseURL, model, apiKey?, fetch?, maxTokens?, reasoningEffort?, retry?, ...sampling })
+createAnthropic({ model, apiKey, baseURL? /* https://api.anthropic.com/v1 */, fetch?, maxTokens?, retry?,
+  temperature?, topP?, topK? })
 ```
 
 `retry` is on by default (3 attempts) for a connection that drops before any
 output and for 429/500/502/503/529 answers (honouring `retry-after`);
 `retry: false` turns it off, `onRetry` reports each retry. A `Model` is
 opaque: only these factories make one.
+
+### Sampling
+
+Set a sampling parameter on the model (its default) or on one `runAgent`
+call: the call's value wins, field by field, and a field set on neither is not
+sent at all (the server's own default applies). There is no `seed`.
+
+| Option | Sent as | OpenAI API | Other OpenAI-compatible servers | Anthropic |
+|---|---|---|---|---|
+| `temperature` | `temperature` | yes | yes | yes |
+| `topP` | `top_p` | yes | most | yes |
+| `topK` | `top_k` | no | non-standard: llama.cpp, vLLM and others honour it; some ignore it | yes |
+| `minP` | `min_p` | no | non-standard, as `topK` | refused |
+| `presencePenalty` | `presence_penalty` | yes | most | refused |
+| `frequencyPenalty` | `frequency_penalty` | yes | most | refused |
+| `repetitionPenalty` | `repetition_penalty` | no | non-standard, as `topK` | refused |
+
+- A server that silently ignores a field gives no signal: check your server's
+  documentation before relying on one.
+- If a server answers 400 naming `top_p`, or naming the non-standard group
+  (`top_k`, `min_p`, `repetition_penalty`, dropped together), the request is
+  retried once without it, and that `Model` stops sending it.
+- On an Anthropic model, a parameter the Messages API does not accept is a
+  `DevkitUsageError` before any request — from `createAnthropic` or from the
+  `runAgent` call — never silently ignored. A value that is not a finite
+  number is one too.
 
 ## Errors
 

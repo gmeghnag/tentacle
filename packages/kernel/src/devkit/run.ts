@@ -23,7 +23,8 @@ import { type KernelToolResult, toolDefinition } from "../tool.ts";
 import { DevkitUsageError } from "./errors.ts";
 import { InlineImages } from "./images.ts";
 import { toKernelMessage, toPublicMessage } from "./messages.ts";
-import { kernelToolOf, providerOf } from "./registry.ts";
+import { kernelToolOf, modelOf } from "./registry.ts";
+import { samplingOf, withSampling } from "./sampling.ts";
 import { stopOf } from "./stop.ts";
 import type {
   AgentEvent,
@@ -41,7 +42,10 @@ const DENIED_NOTE = "The user denied this tool call.";
 /** Run one agent turn: model rounds until the model stops calling tools, the round cap, or a cancel. */
 export function runAgent(options: RunOptions): AgentRun {
   // Misuse is refused HERE, synchronously, before anything is sent.
-  const provider = providerOf(options.model);
+  const { provider: base, kind } = modelOf(options.model);
+  // The run's sampling wins over the model's (each request carries it); a
+  // field the model's API does not accept is refused here, before anything is sent.
+  const provider = withSampling(base, samplingOf(options, kind, "runAgent"));
   const tools = (options.tools ?? []).map(kernelToolOf);
   const settled = deferred<AgentResult>();
   settled.promise.catch(() => undefined);
@@ -75,7 +79,6 @@ export function runAgent(options: RunOptions): AgentRun {
       messages,
       signal,
       ...(options.maxRounds !== undefined ? { maxRounds: options.maxRounds } : {}),
-      ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
       tools: tools.map(toolDefinition),
       attachments: images,
       hooks: { runTools: kernelToolRound(tools, messages, signal, authorize) },

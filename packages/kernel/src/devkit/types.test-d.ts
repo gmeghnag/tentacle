@@ -4,10 +4,21 @@
  * back, so a kernel drift is a typecheck error, never a silent public change.
  * Not a test file for `bun test` (`.test-d.ts`) and not in the published build.
  */
-import type { ToolCall as KernelToolCall, Usage as KernelUsage } from "../model.ts";
+import type { ChatRequest, ToolCall as KernelToolCall, Usage as KernelUsage } from "../model.ts";
+import type { AnthropicProviderConfig } from "../providers/anthropic.ts";
+import type { OpenAIProviderConfig } from "../providers/openai.ts";
 import type { RetryInfo as KernelRetryInfo, RetryPolicy } from "../providers/retry.ts";
 import type { KernelToolContext } from "../tool.ts";
-import type { RetryInfo, RetryOptions, ToolCall, ToolContext, Usage } from "./types.ts";
+import type { SamplingKey } from "./sampling.ts";
+import type {
+  AnthropicSamplingOptions,
+  RetryInfo,
+  RetryOptions,
+  SamplingOptions,
+  ToolCall,
+  ToolContext,
+  Usage,
+} from "./types.ts";
 
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 
@@ -23,4 +34,21 @@ export const retryOptionsInPolicy: RetryOptions extends RetryPolicy ? true : fal
 export const retryOptionsKeys: Same<
   keyof RetryOptions,
   Exclude<keyof RetryPolicy, "sleep" | "random">
+> = true;
+// Sampling (owner 2026-12-27): the public fields are the kernel's request fields,
+// exactly — no invented wire field — and the runtime key list matches the type.
+export const samplingKeys: Same<keyof SamplingOptions, SamplingKey> = true;
+export const samplingIsRequest: Same<SamplingOptions, Pick<ChatRequest, SamplingKey>> = true;
+export const samplingInOpenAI: SamplingOptions extends Pick<OpenAIProviderConfig, SamplingKey>
+  ? true
+  : false = true;
+export const anthropicSamplingInConfig: AnthropicSamplingOptions extends Pick<
+  AnthropicProviderConfig,
+  "temperature" | "topP" | "topK"
+>
+  ? true
+  : false = true;
+export const anthropicSamplingKeys: Same<
+  keyof AnthropicSamplingOptions,
+  "temperature" | "topP" | "topK"
 > = true;

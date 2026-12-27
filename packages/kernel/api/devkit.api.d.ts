@@ -8,24 +8,22 @@ export declare class DevkitUsageError extends Error {
 }
 
 // ---- dist/devkit/model.d.ts ----
-import type { Model, RetryOptions } from "./types.ts";
-export interface OpenAICompatibleOptions {
+import type { AnthropicSamplingOptions, Model, RetryOptions, SamplingOptions } from "./types.ts";
+export interface OpenAICompatibleOptions extends SamplingOptions {
     readonly baseURL: string;
     readonly model: string;
     readonly apiKey?: string;
     readonly fetch?: typeof fetch;
     readonly maxTokens?: number;
-    readonly temperature?: number;
     readonly reasoningEffort?: "off" | "low" | "medium" | "high";
     readonly retry?: RetryOptions | false;
 }
-export interface AnthropicOptions {
+export interface AnthropicOptions extends AnthropicSamplingOptions {
     readonly model: string;
     readonly apiKey: string;
     readonly baseURL?: string;
     readonly fetch?: typeof fetch;
     readonly maxTokens?: number;
-    readonly temperature?: number;
     readonly retry?: RetryOptions | false;
 }
 export declare function createOpenAICompatible(options: OpenAICompatibleOptions): Model;
@@ -65,6 +63,16 @@ export interface RetryOptions {
     readonly maxRetryAfterMs?: number;
     readonly onRetry?: (info: RetryInfo) => void;
 }
+export interface SamplingOptions {
+    readonly temperature?: number;
+    readonly topP?: number;
+    readonly topK?: number;
+    readonly minP?: number;
+    readonly presencePenalty?: number;
+    readonly frequencyPenalty?: number;
+    readonly repetitionPenalty?: number;
+}
+export type AnthropicSamplingOptions = Pick<SamplingOptions, "temperature" | "topP" | "topK">;
 export interface Model {
     readonly id: string;
 }
@@ -146,14 +154,13 @@ export type AgentEvent = {
 export type Approve = (call: ToolCall) => Promise<boolean | {
     readonly deny: string;
 }>;
-export interface RunOptions {
+export interface RunOptions extends SamplingOptions {
     readonly model: Model;
     readonly messages: readonly Message[];
     readonly tools?: readonly Tool[];
     readonly system?: string;
     readonly maxRounds?: number;
     readonly signal?: AbortSignal;
-    readonly temperature?: number;
     readonly approve?: Approve;
 }
 export interface AgentResult {

@@ -3109,3 +3109,38 @@ items in the README. S4 not started.
 **No regressions seen:** the round-2 diff touches no kernel loop/executor code, no tentacle package, no test outside `packages/kernel` and `scripts/test`. Nothing published; CI runs still pending a push (Execution «Unverified», unchanged).
 
 **Executor behaviour:** fixed each finding narrowly, with a red-first test for the two that are code; no scope creep.
+
+## Execution — S3 sampling options
+
+*— claude-opus-5-5, 2026-12-27*
+
+Owner request 2026-12-27 (before the first publish; façade only, additive): expose the sampling parameters the kernel already carries.
+
+**What changed**
+- `packages/kernel/src/devkit/types.ts:60` `SamplingOptions` (temperature, topP, topK, minP, presencePenalty, frequencyPenalty, repetitionPenalty, each with its wire name and standard/non-standard status in JSDoc); `:77` `AnthropicSamplingOptions` = temperature/topP/topK; `:169` `RunOptions extends SamplingOptions` (its own `temperature` field folded in — same name and type, so no break).
+- `packages/kernel/src/devkit/sampling.ts` (new, internal, not in the `.d.ts` closure): `samplingOf(options, kind, where)` (`:33`) keeps only the defined fields and throws `DevkitUsageError` for a key the model kind does not accept or a value that is not a finite number; `withSampling(provider, sampling)` (`:56`) wraps the provider so `stream`/`countTokens` fill each field the request leaves undefined (no sampling → the provider unchanged).
+- `packages/kernel/src/devkit/model.ts:52,71`: the factories spread `samplingOf(...)` into the kernel provider config (the config default the kernel already applies as `req.x ?? config.x`). `createAnthropic` refuses the four unsupported keys from a JS caller too.
+- `packages/kernel/src/devkit/registry.ts:28` `modelOf(model) → { provider, kind }`: the registry records the model kind.
+- `packages/kernel/src/devkit/run.ts:45-48`: `withSampling(base, samplingOf(options, kind, "runAgent"))` — the call's values win field by field, validated before any request.
+- `seed`: NOT added — the kernel's `ChatRequest`/provider configs carry no seed field (no wire field invented).
+- Types tests (`src/devkit/types.test-d.ts`): `keyof SamplingOptions` = `SamplingKey`; `SamplingOptions` ≡ `Pick<ChatRequest, SamplingKey>`; the OpenAI config accepts them all; the Anthropic config accepts exactly the three.
+- README «Sampling» (per-parameter table: wire name, OpenAI API, other OpenAI-compatible servers, Anthropic; the 400-drop-and-retry; the Anthropic refusal); Models signatures; a run-options line. `packages/kernel/CHANGELOG.md` [0.1.0] Added: one bullet.
+- API snapshot `packages/kernel/api/devkit.api.d.ts` regenerated: `SamplingOptions`, `AnthropicSamplingOptions` added; `OpenAICompatibleOptions`/`AnthropicOptions`/`RunOptions` extend them (each loses its own `temperature`, inherited instead). Export allowlist (11 runtime names) and closure allowlist unchanged.
+- `packages/kernel/pack-files.txt`: + `dist/devkit/sampling.{js,d.ts}`.
+
+**Red first** — `packages/kernel/test/sampling.test.ts` (13 tests: request body per provider, per-call override, unset → not sent, Anthropic refusal per key from `runAgent` and from `createAnthropic`, non-numeric refusal) on the pre-change code: **12 fail, 1 pass** (the "nothing set → nothing sent" case, true before too). After: 13 pass.
+
+**Mutations** (each shown red, then reverted; tree clean):
+- S1 `run.ts` drops `withSampling` (call options not carried): 7 fail.
+- S2 Anthropic accepts every key: 8 fail.
+- S3 the model's value wins over the call's: 2 fail.
+
+**Pack**: `devkit:pack OK — @tentacle-so/devkit@0.1.0: 74 files, 271847 B unpacked (cap 331000)`.
+
+**Gate**: `bun run check` rc 0 — 30992 pass, 29 skip, 0 fail; typecheck and lint clean.
+
+**Drift**
+- Temperature on a run now reaches the request through the `withSampling` wrapper, not the `runLoop` `temperature` option: one path for all seven fields, and no change to the loop/executor (tentacle unaffected).
+- The per-call values are validated (finite number, accepted by the kind) — not asked, but a typo'd non-number would otherwise reach the wire.
+
+**Unverified**: which real servers honour or ignore each non-standard field — the README states it as "check your server's documentation"; not tested against live servers. The consumer journey was not re-run on this tarball (the façade change is covered by the kernel tests and the type-checked API snapshot). Nothing published.

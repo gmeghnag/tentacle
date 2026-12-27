@@ -50,6 +50,32 @@ export interface RetryOptions {
   readonly onRetry?: (info: RetryInfo) => void;
 }
 
+/**
+ * Sampling knobs, sent only when set (unset: the server's default). A
+ * `runAgent` call's value wins over its model factory's. Which servers honour
+ * each is in the README («Sampling»): `topK`, `minP` and `repetitionPenalty`
+ * are not in OpenAI's own API, and some OpenAI-compatible servers ignore or
+ * refuse them.
+ */
+export interface SamplingOptions {
+  readonly temperature?: number;
+  /** `top_p`. */
+  readonly topP?: number;
+  /** `top_k` (non-standard on OpenAI-compatible servers). */
+  readonly topK?: number;
+  /** `min_p` (non-standard; OpenAI-compatible only). */
+  readonly minP?: number;
+  /** `presence_penalty` (OpenAI-compatible only). */
+  readonly presencePenalty?: number;
+  /** `frequency_penalty` (OpenAI-compatible only). */
+  readonly frequencyPenalty?: number;
+  /** `repetition_penalty` (non-standard; OpenAI-compatible only). */
+  readonly repetitionPenalty?: number;
+}
+
+/** What the Anthropic Messages API accepts of `SamplingOptions`. */
+export type AnthropicSamplingOptions = Pick<SamplingOptions, "temperature" | "topP" | "topK">;
+
 /** A model endpoint. Opaque: made only by `createOpenAICompatible` / `createAnthropic`. */
 export interface Model {
   readonly id: string;
@@ -135,7 +161,12 @@ export type AgentEvent =
  */
 export type Approve = (call: ToolCall) => Promise<boolean | { readonly deny: string }>;
 
-export interface RunOptions {
+/**
+ * One run. Its sampling options (`SamplingOptions`) win over the model's; on
+ * an Anthropic model only `temperature`, `topP` and `topK` are accepted — any
+ * other is a `DevkitUsageError` before any request.
+ */
+export interface RunOptions extends SamplingOptions {
   readonly model: Model;
   readonly messages: readonly Message[];
   readonly tools?: readonly Tool[];
@@ -144,7 +175,6 @@ export interface RunOptions {
   /** Model rounds before a final no-tools answer is asked for; default unlimited. */
   readonly maxRounds?: number;
   readonly signal?: AbortSignal;
-  readonly temperature?: number;
   /** Absent: every call runs. */
   readonly approve?: Approve;
 }

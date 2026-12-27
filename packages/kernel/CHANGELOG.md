@@ -15,6 +15,9 @@ released only when this file has its `## [<version>]` section.
   `turn_end` events, cancellation by `signal` or `break`, an eager start whose
   `result` settles with or without iteration.
 - `createOpenAICompatible` and `createAnthropic`, with retry on by default.
+- Sampling options on the model and per `runAgent` call: `temperature`,
+  `topP`, `topK`, `minP`, `presencePenalty`, `frequencyPenalty`,
+  `repetitionPenalty` (Anthropic: the first three; the others are refused).
 - `defineTool` (JSON Schema) and `zodTool` (`@tentacle-so/devkit/zod`, Zod 4).
 - `approve` to allow or deny each tool call.
 - JSON-safe `result.messages`: images as base64, the model's reasoning as an

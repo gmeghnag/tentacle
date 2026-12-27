@@ -7,14 +7,15 @@
 import type { ModelProvider } from "../model.ts";
 import type { KernelTool } from "../tool.ts";
 import { DevkitUsageError } from "./errors.ts";
+import type { ModelKind } from "./sampling.ts";
 import type { Model, Tool } from "./types.ts";
 
-const providers = new WeakMap<Model, ModelProvider>();
+const providers = new WeakMap<Model, { provider: ModelProvider; kind: ModelKind }>();
 const kernelTools = new WeakMap<Tool, KernelTool>();
 
-export function registerModel(provider: ModelProvider, id: string): Model {
+export function registerModel(provider: ModelProvider, id: string, kind: ModelKind): Model {
   const model: Model = Object.freeze({ id });
-  providers.set(model, provider);
+  providers.set(model, { provider, kind });
   return model;
 }
 
@@ -23,15 +24,20 @@ export function registerTool(tool: Tool, kernel: KernelTool): Tool {
   return tool;
 }
 
-/** The provider behind a factory-made `Model`. */
-export function providerOf(model: Model): ModelProvider {
-  const provider = typeof model === "object" && model !== null ? providers.get(model) : undefined;
-  if (provider === undefined) {
+/** The provider behind a factory-made `Model`, and which API it speaks. */
+export function modelOf(model: Model): { provider: ModelProvider; kind: ModelKind } {
+  const entry = typeof model === "object" && model !== null ? providers.get(model) : undefined;
+  if (entry === undefined) {
     throw new DevkitUsageError(
       "runAgent: this model was not made by createOpenAICompatible or createAnthropic",
     );
   }
-  return provider;
+  return entry;
+}
+
+/** The provider behind a factory-made `Model`. */
+export function providerOf(model: Model): ModelProvider {
+  return modelOf(model).provider;
 }
 
 /** The kernel tool behind a `defineTool`-made `Tool`. */

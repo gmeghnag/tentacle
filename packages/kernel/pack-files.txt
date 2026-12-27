@@ -13,6 +13,8 @@ dist/devkit/registry.d.ts
 dist/devkit/registry.js
 dist/devkit/run.d.ts
 dist/devkit/run.js
+dist/devkit/sampling.d.ts
+dist/devkit/sampling.js
 dist/devkit/stop.d.ts
 dist/devkit/stop.js
 dist/devkit/tool.d.ts
