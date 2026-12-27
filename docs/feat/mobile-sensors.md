@@ -1585,3 +1585,33 @@ None is to be run on the App Store iPhone. Use a second device or a temporary bu
 **Status:** stays in `execution` until the owner's device run is recorded.
 
 *— claude-opus-5-5, 2026-12-27*
+
+## Review — S5 round 2
+
+*— claude-opus-5-5, 2026-12-27 · fresh context, SAME model as the executor (shared blind spots possible; a different-model pass on this load-bearing slice is still advisable).*
+
+**VERDICT: APPROVE**
+
+**Gate (re-run):** `bun run check` exit 0. Tests: **30892 pass · 29 skip · 0 fail** (2173 files), +4 over round 1, the same skips. This round changes only TypeScript (`sensor-recorder.ts` and tests): no Swift, native config or screen. So round 1's build, `test:swift` and e2e evidence still stand. I did not rebuild.
+
+| # | Closed? | My mutation (reverted; the tree was clean after) |
+|---|---|---|
+| 1 | YES | `pushOk` without the gen check ⇒ uploader red 1. `stateOk` without it ⇒ red 1. Both tests put the new target's call of the SAME kind in flight, so only `gen` can tell the answers apart. |
+| 2 | YES | The `reconcile` hold removed ⇒ recorder red 1 (record → stop → record again on the open link, then background). |
+| 3 | YES | The retry timer in `load` removed ⇒ recorder red 1. The test never calls `setActive(true)`. |
+| 4 | YES | Gate `suspend` ignores holds ⇒ the journey's load-bearing test is red (same dial count required). It was green in round 1. |
+
+**Attacks tried on the fix (finding 3):**
+- **Two loads at once:** `setActive(true)` while a retry is pending clears the timer, and `loadingNow` blocks the overlap. Holds.
+- **A retry after `dispose`:** the `disposed` check runs before and after the await, and `dispose` clears the timer. Holds.
+- **Log spam:** one `storage-locked` line per locked spell. Holds.
+- **Wake-up:** a JS timer fires only while iOS has the app awake (BLE deliveries). The doc says so honestly, and it is owner check 14.
+
+**On-device checks for the owner.** None goes on the App Store iPhone. Use a second device or a temporary bundle id, `TENTACLE_SENSORS_DEV=1`, together with S6 (Q14):
+- the plan's 1–13, plus the battery runs (pass: `R60 − B0 ≤ 5 %/h`);
+- **14:** reboot, keep the phone locked, and let BLE restoration relaunch the app. Then unlock it without opening the app ⇒ `load … lockedTries=N`, then `push ok=true`;
+- **15:** `event=protect` reads `NSFileProtectionCompleteUntilFirstUserAuthentication excluded=true`.
+
+The task stays in `execution` until that run is recorded (AGENTS §10).
+
+**Executor behaviour:** every finding was closed with a test that is red under the reviewer's own mutation. The fix stayed in scope, and the Execution notes are accurate.
