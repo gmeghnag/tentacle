@@ -3,6 +3,7 @@ import {
   type ChatFacts,
   chatStatus,
   dotLook,
+  headerSubtitle,
   ringArcs,
   ringHalfRotation,
   ringLabel,
@@ -139,5 +140,18 @@ describe("ringArcs (the header's 20 pt context ring, A1)", () => {
     // A quarter ring is a quarter: the right half carries it, the left stays out.
     expect(ringHalfRotation(ringArcs(25)).right).toBeCloseTo(405, 6);
     expect(ringHalfRotation(ringArcs(75)).left).toBeCloseTo(225, 6);
+  });
+});
+
+describe("headerSubtitle (the folder only: the model lives in the composer's pill)", () => {
+  test("a folder → visible, label and VoiceOver text are the folder's", () => {
+    expect(headerSubtitle({ label: "~/studio", path: "/Users/x/studio" })).toEqual({
+      visible: true,
+      label: "~/studio",
+      a11y: "/Users/x/studio",
+    });
+  });
+  test("no folder → no subtitle at all (never the model)", () => {
+    expect(headerSubtitle(null).visible).toBe(false);
   });
 });

@@ -459,9 +459,12 @@
   --m-composer-input-compact-margin-right: 0;
   --m-composer-input-compact-padding-top: 7px;
   --m-composer-input-compact-padding-bottom: 7px;
-  --m-composer-plus-compact-left: 2px;
-  --m-composer-plus-compact-top: -4px;
-  --m-composer-plus-compact-margin-vertical: 0;
+  --m-composer-plus-in-cluster-margin-vertical: 0;
+  --m-composer-cluster-gap: 4px;
+  --m-composer-cluster-compact-left: 2px;
+  --m-composer-cluster-compact-top: -4px;
+  --m-composer-cluster-compact-height: 44px;
+  --m-composer-cluster-compact-gap: 4px;
   --m-composer-row-height: 36px;
   --m-composer-row-gap: 4px;
   --m-composer-row-padding-horizontal: 2px;
@@ -502,6 +505,8 @@
   --m-composer-hidden-font-size: 1px;
   --m-composer-hidden-color: transparent;
   --m-composer-k-halo-scale: 1.3125;
+  --m-composer-k-plus-hit: 44;
+  --m-composer-k-input-left: 38;
   --m-sheet-sheet-padding-horizontal: 20px;
   --m-sheet-sheet-padding-top: 8px;
   --m-sheet-sheet-gap: 12px;

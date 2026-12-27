@@ -457,12 +457,13 @@
   white-space: nowrap;
 }
 /* The resting row's `+` is out of flow at its left, the 44 pt target centred on
-   the line (`styles.plusCompact`; `margin: 0` undoes the flow hit's -4). */
+   the line (`styles.clusterCompact`, the «+» + model pill cluster; `margin: 0` undoes the
+   flow hit's -4). */
 .k-composer-row[data-compact] .k-hit[data-abs] {
   position: absolute;
-  left: var(--m-composer-plus-compact-left);
-  top: var(--m-composer-plus-compact-top);
-  margin: var(--m-composer-plus-compact-margin-vertical) 0;
+  left: var(--m-composer-cluster-compact-left);
+  top: var(--m-composer-cluster-compact-top);
+  margin: var(--m-composer-plus-in-cluster-margin-vertical) 0;
 }
 /* Skipped entirely, gaps included — a 0-width spacer would still take two. */
 .k-composer-row[data-compact] .k-flex {

@@ -1459,6 +1459,15 @@ export function SessionScreen({
   const modelFromCommands = () => {
     void controller.openModels();
   };
+  // The composer's model pill (docs/feat/mobile-model-chip.md): the picker is drawn
+  // INSIDE the Commands sheet (above), so a switchable session opens that sheet
+  // first; a locked one only raises the toast — never an empty sheet.
+  const tapModelChip = () => {
+    if (!store.get("composer").view.modelChip.locked) {
+      setCommandsOpen(true);
+    }
+    void controller.tapModelChip();
+  };
   // A tapped row, by its KEY: the waited answer may have shifted every row since
   // the tap's render, so an index would send someone else's model (LOW, round 3).
   const chooseModel = (key: string) => {
@@ -1997,6 +2006,7 @@ export function SessionScreen({
     },
     renameFromCommands,
     modelFromCommands,
+    tapModelChip,
     chooseModel,
     chooseProfile,
     closeModelSheet,

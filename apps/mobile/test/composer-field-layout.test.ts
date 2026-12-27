@@ -137,7 +137,7 @@ describe("the round buttons (mockup B + S2)", () => {
     );
     const plus = COMPOSER.slice(COMPOSER.indexOf('testID="composer-photo"'));
     expect(plus.slice(0, plus.indexOf("</Pressable>"))).toMatch(
-      /style=\{\[styles\.hit, compact \? styles\.plusCompact : null\]\}[\s\S]*palette\.accentSoft\b[\s\S]*name="plus"[\s\S]*weight="light"/,
+      /style=\{\[styles\.hit, compact \? styles\.plusInCluster : null\]\}[\s\S]*palette\.accentSoft\b[\s\S]*name="plus"[\s\S]*weight="light"/,
     );
     const mic = COMPOSER.slice(COMPOSER.indexOf("testID={MIC_ID[mic]}"));
     expect(mic.slice(0, mic.indexOf("</Pressable>"))).toMatch(
@@ -259,5 +259,20 @@ describe("the shape: the component only draws what `composerShape` returns", () 
     const screen = read("screens", "session", "ComposerPane.tsx");
     expect(screen).toContain("attachments={compose.chips.length}");
     expect(screen).toContain("editing={compose.editing !== null}");
+  });
+});
+
+/** docs/feat/mobile-model-chip.md: the pill sits in «+»'s leading cluster, after the input. */
+describe("the model pill's cluster", () => {
+  test("«+» and the pill share ONE cluster, present in both shapes, after the TextInput", () => {
+    const input = COMPOSER.indexOf('testID="composer-input"');
+    const cluster = COMPOSER.indexOf('testID="composer-leading"');
+    const plus = COMPOSER.indexOf('testID="composer-photo"');
+    const chip = COMPOSER.indexOf("<ModelChip");
+    expect(input).toBeGreaterThan(-1);
+    expect(cluster).toBeGreaterThan(input);
+    expect(plus).toBeGreaterThan(cluster);
+    expect(chip).toBeGreaterThan(plus);
+    expect(COMPOSER).toMatch(/compact \? styles\.clusterCompact : styles\.cluster/);
   });
 });

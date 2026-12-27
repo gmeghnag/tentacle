@@ -1,9 +1,3 @@
-/**
- * Everything under the transcript (docs/feat/mobile-ui-fluidity-s3.md): the
- * notices, the queue and outbox rows, the chips and the composer. It follows the
- * `composer` slice, so a streamed delta never re-renders it. A dumb renderer
- * (AGENTS §7): what it offers is the shell's `actions`.
- */
 import { type JSX, memo } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
 import { pressHaptic } from "../../haptic-rules.ts";
@@ -19,6 +13,13 @@ import { CopyFlash } from "../../ui/CopyFlash.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { RiskStrip } from "../../ui/RiskStrip.tsx";
 import { Text } from "../../ui/Text.tsx";
+/**
+ * Everything under the transcript (docs/feat/mobile-ui-fluidity-s3.md): the
+ * notices, the queue and outbox rows, the chips and the composer. It follows the
+ * `composer` slice, so a streamed delta never re-renders it. A dumb renderer
+ * (AGENTS §7): what it offers is the shell's `actions`.
+ */
+import { Toast } from "../../ui/Toast.tsx";
 import { useSlice } from "../../use-slice.ts";
 import type { VoiceState } from "../../voice-controller.ts";
 import type { VoiceSettings } from "../../voice-settings-store.ts";
@@ -181,6 +182,9 @@ export const ComposerPane = memo(function ComposerPane({
           onChange={() => actions.current.openBrowser()}
         />
       )}
+      {view.modelToast === null ? null : (
+        <Toast palette={palette} text={view.modelToast} testID="model-toast" />
+      )}
       <Composer
         palette={palette}
         fieldKey={slice.sends}
@@ -212,6 +216,8 @@ export const ComposerPane = memo(function ComposerPane({
         mic={view.editable ? voiceView.mic : "hidden"}
         onMic={() => actions.current.tapMic()}
         micCaption={voiceView.caption}
+        modelChip={view.modelChip}
+        onModelChip={() => actions.current.tapModelChip()}
         onPhoto={() => actions.current.openAttach()}
         focusKey={steerFocus}
         bottomPadding={bottomPadding}

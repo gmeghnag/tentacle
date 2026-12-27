@@ -1,0 +1,52 @@
+appId: so.tentacle.app
+---
+# 55b-model-chip (docs/feat/mobile-model-chip.md): the model is a filled pill next
+# to «+» in the composer; a tap opens the EXISTING Model sheet; the session header
+# no longer shows the model. The locked case (a handle without `models`) is not
+# reachable here — the harness daemon always offers them — so it is covered by the
+# controller test only.
+- runFlow: _pair.yaml
+- tapOn:
+    id: "computer-${output.computerId}"
+- assertVisible:
+    id: "sessions-list"
+- runFlow:
+    file: _open-session.yaml
+    env:
+      SESSION_ID: ${HUBITEM_ID}
+- extendedWaitUntil:
+    visible:
+      id: "floating-activity"
+    timeout: 30000
+- extendedWaitUntil:
+    visible:
+      id: "composer-model-chip"
+    timeout: 10000
+- takeScreenshot: model-chip-rest
+# The header keeps the folder; the model is gone from it.
+- assertNotVisible:
+    id: "session-header-model"
+- tapOn:
+    id: "composer-model-chip"
+- extendedWaitUntil:
+    visible:
+      id: "model-sheet"
+    timeout: 5000
+- extendedWaitUntil:
+    visible:
+      id: "model-row-0"
+    timeout: 10000
+- tapOn:
+    id: "model-row-0"
+- extendedWaitUntil:
+    notVisible:
+      id: "model-sheet"
+    timeout: 10000
+- assertVisible:
+    id: "composer-model-chip"
+# A multi-line draft with the keyboard up: the pill stays beside «+», the input
+# keeps its room.
+- tapOn:
+    id: "composer-input"
+- inputText: "Prima controlla src/auth/refresh.ts, poi il test del redirect, e infine dimmi se il token viene salvato prima o dopo il redirect"
+- takeScreenshot: model-chip-draft

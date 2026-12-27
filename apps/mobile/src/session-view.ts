@@ -1,14 +1,3 @@
-/**
- * The session screen's view-model (docs/feat/mobile-session-view.md 12c): the
- * ONE place a screen decision is made, so `SessionScreen.tsx` maps a value to
- * elements and owns only presentation (AGENTS §7).
- *
- * What it joins: the controller's open result (a typed failure reason, 12a), the
- * transcript fold's state (12b), the link status, and whether the person asked to
- * reopen. What it decides: the header's title/project/state line, the banner
- * above the transcript, whether a retry is offered, and what the composer's
- * button does — each named by the plan's failure-mode table (F12–F16, F24).
- */
 import type { EndReason } from "@tentacle/client";
 import type { AttachSheet } from "./attach-sheet.ts";
 import type { PendingBubble, ShownRow } from "./compose-queue.ts";
@@ -22,6 +11,18 @@ import {
   sendSlot,
 } from "./composer.ts";
 import { folderLabel } from "./folder-label.ts";
+/**
+ * The session screen's view-model (docs/feat/mobile-session-view.md 12c): the
+ * ONE place a screen decision is made, so `SessionScreen.tsx` maps a value to
+ * elements and owns only presentation (AGENTS §7).
+ *
+ * What it joins: the controller's open result (a typed failure reason, 12a), the
+ * transcript fold's state (12b), the link status, and whether the person asked to
+ * reopen. What it decides: the header's title/project/state line, the banner
+ * above the transcript, whether a retry is offered, and what the composer's
+ * button does — each named by the plan's failure-mode table (F12–F16, F24).
+ */
+import { type ModelChipView, modelChipView } from "./model-chip.ts";
 import type { OutboxItem } from "./outbox.ts";
 import { OFFLINE } from "./phone-wording.ts";
 import type { SessionOpenFailure } from "./session-controller.ts";
@@ -87,6 +88,10 @@ export interface SessionViewInput {
    * and THIS session's measured fill. Absent → the header shows the status word
    * only (an older daemon, or a build without the info port).
    */
+  /** The pill's facts: the model in use and whether this session can switch it. */
+  readonly modelChip?: { readonly model: string | undefined; readonly canSwitch: boolean };
+  /** The pill's toast, while it is up. */
+  readonly modelToast?: string | null;
   readonly header?: {
     readonly model: string | undefined;
     /** The last measured fill, else the daemon's count at open. */
@@ -238,11 +243,15 @@ export interface SessionView {
   readonly title: string;
   readonly project: string;
   /**
-   * The header's subtitle (docs/feat/mobile-header-status.md): the folder, then
-   * the model — shortened, and dropped when the daemon reports none. No status
-   * word: the state is the dot before the title (`chat-header.ts`).
+   * The main model, shortened — for the sub-agent hub (`mainModel`). The header
+   * does NOT show it any more: the composer's pill does (`modelChip`,
+   * docs/feat/mobile-model-chip.md).
    */
   readonly headerModel: string | null;
+  /** The composer's model pill. */
+  readonly modelChip: ModelChipView;
+  /** The locked pill's toast text, `null` when none is up. */
+  readonly modelToast: string | null;
   /** The folder run: `label` (mono, `folderLabel`) and the full `path` (VoiceOver). */
   readonly headerFolder: { readonly label: string; readonly path: string } | null;
   /**
@@ -360,6 +369,8 @@ export function sessionView(input: SessionViewInput): SessionView {
     title: input.title,
     project: input.project,
     headerModel: shortModel(input.header?.model),
+    modelChip: modelChipView(input.modelChip ?? { model: undefined, canSwitch: false }),
+    modelToast: input.modelToast ?? null,
     headerFolder: headerFolder(input.cwd),
     headerContext: bar.percent === null ? null : { percent: bar.percent, approx: bar.approx },
     rows: input.rows,

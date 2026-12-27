@@ -95,6 +95,7 @@ import {
   createDesktopView,
 } from "./desktop-view-model.ts";
 import type { LiveQualityHolder } from "./live-quality-store.ts";
+import { MODEL_LOCKED_TOAST, chipPress } from "./model-chip.ts";
 import {
   type ModelSheetState,
   type ModelSheetView,
@@ -538,6 +539,10 @@ export interface SessionScreenDeps {
    * delta's re-render is armed on it. Injectable for tests; `setTimeout` by default.
    */
   readonly schedule?: (fn: () => void, ms: number) => () => void;
+  /** Said aloud by VoiceOver when the locked pill's toast rises (docs/feat/mobile-model-chip.md). */
+  readonly announce?: (text: string) => void;
+  /** How long that toast stays; default `MODEL_TOAST_MS`. */
+  readonly toastMs?: number;
   /**
    * Told once per streamed delta folded (the perf trace's `folds`,
    * docs/fix/mobile-fan-jank-device.md). Diagnostic only.
@@ -693,6 +698,11 @@ export interface SessionScreenController {
   cancelRename(): void;
   /** Commands → Model (D6): the sheet opens and asks the daemon for its models. */
   openModels(): Promise<void>;
+  /**
+   * The composer pill's tap (docs/feat/mobile-model-chip.md): the Model sheet, or —
+   * when this session cannot switch — the toast «Model is set by this session».
+   */
+  tapModelChip(): Promise<void>;
   /** The Model sheet's filter field. */
   filterModels(text: string): void;
   /** A tap on the sheet's row `key`: sends that row's pick; the sheet closes once it lands. */
@@ -993,6 +1003,16 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   let compactedTimer: ReturnType<typeof setTimeout> | null = null;
   /** The last compaction's warning text, until the next try. */
   let compactFailed: string | null = null;
+  /** The locked pill's toast, and the ONE timer that takes it down. */
+  let modelToast: string | null = null;
+  let modelToastTimer: ReturnType<typeof setTimeout> | null = null;
+  function dropModelToast(): void {
+    modelToast = null;
+    if (modelToastTimer !== null) {
+      clearTimeout(modelToastTimer);
+      modelToastTimer = null;
+    }
+  }
   let clearing = false;
   /** Clear's armed inline confirm (`clearConfirm`). */
   let clearArmed = false;
@@ -1007,6 +1027,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
   function pushLine(notice: Notice): void {
     transcript = apply(transcript, { type: "local_notice", notice }, deps.now());
   }
+  /** How long the locked pill's toast stays up. */
+  const MODEL_TOAST_MS = 2_500;
   const unmount = new AbortController();
   /**
    * The controller object itself, held here because the `appState` method below
@@ -1416,6 +1438,8 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
               window: windowOf(),
             },
           }),
+      modelChip: { model: modelOf(), canSwitch: canSwitchModel() },
+      modelToast,
       queued: composeState.queued,
       returnedOthers: composeState.returnedOthers,
       ...(composeState.returnedNotice === ""
@@ -1499,6 +1523,14 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
     return undefined;
   }
 
+  /**
+   * Whether this session can switch its model — read at EMIT time (the handle can
+   * change on a re-attach), by the Commands row and by the composer's pill alike.
+   */
+  function canSwitchModel(): boolean {
+    return typeof handle?.models === "function" && typeof handle?.setModel === "function";
+  }
+
   function commands(): readonly CommandRow[] {
     return commandRows({
       link: transcript.link,
@@ -1514,7 +1546,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       autoAccept: info?.autoAcceptOn() ?? false,
       canCompact: typeof handle?.compact === "function",
       canClear: typeof handle?.clear === "function",
-      canModel: typeof handle?.models === "function" && typeof handle?.setModel === "function",
+      canModel: canSwitchModel(),
       ...(modelOf() === undefined ? {} : { modelLabel: modelOf() }),
     });
   }
@@ -2639,6 +2671,24 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       renaming = null;
       emit();
     },
+    async tapModelChip() {
+      if (disposed) {
+        return;
+      }
+      if (chipPress({ locked: !canSwitchModel() }) === "open-models") {
+        await controller.openModels();
+        return;
+      }
+      dropModelToast();
+      modelToast = MODEL_LOCKED_TOAST;
+      modelToastTimer = setTimeout(() => {
+        modelToastTimer = null;
+        modelToast = null;
+        emit();
+      }, deps.toastMs ?? MODEL_TOAST_MS);
+      deps.announce?.(MODEL_LOCKED_TOAST);
+      emit();
+    },
     async openModels() {
       const session = handle;
       if (session === null || session.models === undefined) {
@@ -3032,6 +3082,7 @@ export function createSessionScreen(deps: SessionScreenDeps): SessionScreenContr
       onAttached.clear();
       store.dispose();
       dropCompacted();
+      dropModelToast();
       listeners.clear();
       unwatchInfo();
       unwatchRefresh?.();

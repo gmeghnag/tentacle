@@ -50,6 +50,8 @@ export interface PaneActions {
    * behind its dismissal is dropped, F6b).
    */
   readonly modelFromCommands: () => void;
+  /** The composer's model pill: the picker (inside the Commands sheet) or the locked toast. */
+  readonly tapModelChip: () => void;
   /** A picker row's KEY: sends its pick; the sheet closes only once it lands. */
   readonly chooseModel: (key: string) => void;
   /** The Profile segment's tap (docs/feat/model-providers-s4.md D7). */
