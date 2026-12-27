@@ -160,6 +160,26 @@ Red first (§9): written against the missing functions/fields, shown failing on 
 
 **Executor/planner behaviour:** plan verified against code, honest about unproven items; citations were not re-checked after edits.
 
+## Plan review round 2
+
+*— claude-sonnet-5-5, 2026-12-28 (same model family as the planner, fresh context). Static check only: the branch still holds a plan, no code, so no M1 build/sim was run and nothing needs cleaning.*
+
+**VERDICT: APPROVE** (two nits, not blocking)
+
+Round-1 findings, each checked against the revised text and the code:
+
+1. Focus during pending blur — **fixed**: `focus` clears `blurPending`; test «blur(pending) → focus → pressOut stays focused» listed.
+2. Stuck `pressing` — **fixed**: `focus` resets it, and the Composer dispatches `pressOut` when `showPill` turns false; test listed.
+3. Lost animation — **fixed**: `dispatchFocus` animates only when `composerFocused` changes (held blur: no; applying `pressOut`: yes); test on `shouldAnimate` listed. (`shouldAnimate` is named only in the tests; make sure the reducer module exports it.)
+4. Circular budget test — **fixed**, and I re-derived the literals by hand from the real styles: 390 → 348 row; with Send now: 348−44−44−36−96−(4 top-level gaps + 4 cluster gap = 20) = **108** ✓; without: 348−124−16 = **208** ✓ (the old «≈204» was wrong, correctly fixed); 402 → 360 → **120** ✓; caption adds 26 + one 4 pt gap → **78** ✓; fontScale 1.4 → `ceil(96×1.4)` = 135 ✓.
+5. `rows` — **fixed**: removed from the design and the files list.
+6. Citations — **fixed**: `Composer.tsx:233-237`, `:237-242`, `:262`, `:292`, `:306-313`, `:514`, `:488` and `composer-shape.ts:56-76` all match.
+7. Premise — **fixed**: the M1 check is marked blocking, the likelier truth stated.
+
+Nits: (a) `Composer.tsx:497-507` cites the field/input styles, the wrapping `body` is `:506-513`; (b) `focus` resetting `pressing` is correct but means a focus event during a real press lets a later blur apply at once; harmless (the press still completes), mention in a test comment.
+
+Nothing new found in the revision (no new failure mode, no contradiction with variant C or the 390/402 numbers). The M1 QA stays the executor's blocking step.
+
 ## Review
 
 *— (not started)*
