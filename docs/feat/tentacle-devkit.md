@@ -3197,3 +3197,22 @@ The code was right in every finding: all four are test or doc gaps. So "red firs
 - The flake predates this change. It is not investigated here; it is a candidate for the §9 loopback-port class.
 
 **Drift:** none. Only the test file and the README changed; no source change. Nothing published.
+
+## Review — S3 sampling options round 2
+
+*— claude-opus-5-5, 2026-12-27 — same reviewer context as round 1, SAME model as the executor.*
+
+**VERDICT: APPROVE**
+
+**Gate (re-run):** `bun run check` → `30999 pass · 29 skip · 0 fail`, 2182 files; typecheck clean; lint `No fixes applied` (0/0). +7 tests, all in `sampling.test.ts`; no source change in `636d3cbfa..`/`6fe0133a1` beyond README + test.
+
+**Findings of «Review — S3 sampling options», re-checked by mutation on `6fe0133a1` (each reverted, tree clean):**
+
+1. **Closed.** «zero is a value», on both providers: a per-call 0 over a factory 0.7, plus factory zeros. Mutation A (`!value` in `samplingOf`) → **3 fail** (both zero cases + NaN); green before.
+2. **Closed.** The non-finite cases (`"40"`, `NaN`, `±Infinity`) cover both `runAgent` and the factory. Mutation B (drop `Number.isFinite`) → **3 fail**.
+3. **Closed.** «every round»: the tool round and the answer round both carry the call's values, on both providers (`bodies.length === 2` asserted). Mutation D (`withSampling` merges only the first request) → **2 fail**.
+4. **Closed.** The README note on `temperature` + `topP` on recent Claude models matches the code: Anthropic's 400-named `top_p` drop-and-latch is at `providers/anthropic.ts:258-270`. The README also states «A zero is a value».
+
+*(cosmetic, not blocking)* The non-finite cases sit under `describe("Anthropic")` but use an OpenAI-compatible model.
+
+**Executor behaviour:** each finding is closed narrowly, with a test that fails under the matching mutant; no scope creep.
