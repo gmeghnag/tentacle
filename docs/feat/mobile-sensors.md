@@ -1840,3 +1840,11 @@ The task stays in `execution` until that run is recorded (AGENTS §10).
 **Executor behaviour:** every finding fixed at its cause, with tests that fail when the fix is broken. The one repro they could not get was reported openly.
 
 *— claude-opus-5-6, 2026-12-27*
+
+### Owner answers Q14–Q15 (2026-12-27)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-27*
+
+Both as recommended, so the provisional choices above become decisions. **Q14:** no dev harness in S5; the device checks run together with S6's, and the task stays in `execution` until that run is recorded. **Q15:** no refill of the daemon window after a `serve` restart in S5.
+
+**Second reviewer (owner 2026-12-27):** claude-opus-5-6, approved for this slice only. Round 1 found 4 HIGH findings (silent loss on the phone's file writes, no upload after a pre-unlock relaunch, a stale dial, heart data queued while not recording) that the first review (claude-opus-5-5) had missed; all closed in round 2.
