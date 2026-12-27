@@ -16,6 +16,7 @@
  *   so ■ Stop, ↑ and the clock stay exactly as they are — and ■ Stop does NOT
  *   open the field (D3);
  * - the open shape is TODAY, unchanged (D2), dimmed ↑ included;
+ * - the model pill rides the open shape (`showPill`): no pill on the resting row;
  * - a compact row that carries the ⇥ Send now pill shows NO hint (D4): the pill
  *   is an action and a hint that needs ~128 pt would wrap on a 402 pt phone.
  */
@@ -39,6 +40,8 @@ export interface ComposerShapeInput {
   readonly sendNow: boolean;
   /** The hint the screen would show (`SessionScreen`'s placeholder chain). */
   readonly placeholder: string;
+  /** The model pill has something to show (`modelChip.visible`). */
+  readonly chip: boolean;
 }
 
 export interface ComposerShapeView {
@@ -47,6 +50,11 @@ export interface ComposerShapeView {
   readonly slotShown: boolean;
   /** The hint to draw: "" on a compact row that carries the Send now pill (D4). */
   readonly placeholder: string;
+  /**
+   * Draw the model pill? Only on the OPEN shape (docs/feat/mobile-composer-pill-open.md,
+   * owner 2026-12-28): the resting row is `+` · hint · mic with the room for the hint.
+   */
+  readonly showPill: boolean;
 }
 
 /** Whether the field holds something that keeps it open (OD3, D1). */
@@ -66,11 +74,12 @@ export function composerHolds(
 /** The shape to draw, the slot to show and the hint to write (the whole rule). */
 export function composerShape(input: ComposerShapeInput): ComposerShapeView {
   if (input.focused || composerHolds(input)) {
-    return { shape: "open", slotShown: true, placeholder: input.placeholder };
+    return { shape: "open", slotShown: true, placeholder: input.placeholder, showPill: input.chip };
   }
   return {
     shape: "compact",
     slotShown: input.slot !== "up-dim",
     placeholder: input.sendNow ? "" : input.placeholder,
+    showPill: false,
   };
 }

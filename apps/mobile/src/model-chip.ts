@@ -56,15 +56,61 @@ export function chipPress(input: { readonly locked: boolean }): "open-models" | 
   return input.locked ? "toast" : "open-models";
 }
 
-/** Bar padding (12 × 2) + field padding (6 × 2) + border (2). */
-const FIELD_CHROME = 38;
+/** Bar padding (12 × 2) + field padding (6 × 2) + border (2) + body padding (2 × 2). */
+const ROW_CHROME = 42;
+/** `+` 44, mic 44, send slot 36 (hit areas), the «Send now» pill ≈ 96 at font scale 1. */
+const PLUS_W = 44;
+const MIC_W = 44;
+const SLOT_W = 36;
+const SEND_NOW_W = 96;
+/** The mic's «0:07» caption (`minWidth: 26`). */
+const CAPTION_W = 26;
+/** The body's column gap. */
+const GAP = 4;
+/** The pill never gets less than this (the name ellipsizes, the qualifier stays). */
+const MIN_PILL = 64;
+/** Dense chrome stops growing here (`DENSE_FONT_SCALE`). */
+const MAX_FONT_SCALE = 1.4;
+
+export interface ChipBudgetInput {
+  readonly windowWidth: number;
+  readonly fontScale: number;
+  /** The «Send now» pill is on the row. */
+  readonly sendNow: boolean;
+  /** The mic's timer / «…» caption is on the row. */
+  readonly caption: boolean;
+  readonly micShown: boolean;
+  readonly slotShown: boolean;
+}
 
 /**
- * The widest the pill may be. Compact: 45% of the field, so «+», the pill, the
- * input (≥ 80 pt at 402) and the mic all fit one row. Open: its own line under
- * the input, 60%.
+ * The widest the pill may be on the OPEN row (the only place it is drawn,
+ * docs/feat/mobile-composer-pill-open.md): the row's width minus its other
+ * occupants and the gaps between them. The row is a wrapping body, so a pill that
+ * did not fit would push the mic to a third line; with this cap it shortens
+ * («…») instead. The input has its own line above and is never squeezed.
  */
-export function modelChipMaxWidth(windowWidth: number, shape: "compact" | "open"): number {
-  const field = Math.max(0, windowWidth - FIELD_CHROME);
-  return Math.floor(field * (shape === "compact" ? 0.45 : 0.6));
+export function modelChipMaxWidth(input: ChipBudgetInput): number {
+  const scale = Math.min(Math.max(input.fontScale, 1), MAX_FONT_SCALE);
+  // `+`, the pill and the flex spacer are always items.
+  let items = 3;
+  let used = PLUS_W;
+  if (input.sendNow) {
+    items += 1;
+    used += Math.ceil(SEND_NOW_W * scale);
+  }
+  if (input.caption) {
+    items += 1;
+    used += CAPTION_W;
+  }
+  if (input.micShown) {
+    items += 1;
+    used += MIC_W;
+  }
+  if (input.slotShown) {
+    items += 1;
+    used += SLOT_W;
+  }
+  const room = input.windowWidth - ROW_CHROME - used - GAP * (items - 1);
+  return Math.max(MIN_PILL, Math.floor(room));
 }

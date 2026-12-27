@@ -16,6 +16,9 @@ export interface ModelChipProps {
   readonly view: ModelChipView;
   readonly maxWidth: number;
   readonly onPress: () => void;
+  /** The press's start and end (release or cancel): the composer holds a blur meanwhile. */
+  readonly onPressIn?: () => void;
+  readonly onPressOut?: () => void;
 }
 
 export function ModelChip({
@@ -23,6 +26,8 @@ export function ModelChip({
   view,
   maxWidth,
   onPress,
+  onPressIn,
+  onPressOut,
 }: ModelChipProps): JSX.Element | null {
   if (!view.visible) {
     return null;
@@ -34,6 +39,8 @@ export function ModelChip({
       accessibilityRole="button"
       accessibilityLabel={view.accessibilityLabel}
       onPress={onPress}
+      onPressIn={onPressIn}
+      onPressOut={onPressOut}
       hitSlop={6}
       style={{ maxWidth, flexShrink: 1 }}
     >
