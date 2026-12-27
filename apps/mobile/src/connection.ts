@@ -173,6 +173,12 @@ export interface ComputerLink {
    * background answer would dial around the gate that exists to bound it.
    */
   hold(ms: number): () => void;
+  /**
+   * An UNTIMED hold on the same gate (docs/feat/mobile-sensors.md S5 Design 3):
+   * the sensor link keeps its socket through the background while recording.
+   * Only the sensor link takes it; a main link never does (F-S5-15).
+   */
+  holdWhile(): () => void;
   /** The app is active again: let the client redial (its own re-attach does the rest). */
   resume(): void;
   /**
@@ -568,6 +574,7 @@ export async function openComputer(
         if (was) client.redialNow();
       },
       hold: (ms: number) => gate.hold(ms),
+      holdWhile: () => gate.holdWhile(),
       // DETACH, never close (12a.2; see `leaveComputer`).
       close: () => leaveComputer(client),
     };

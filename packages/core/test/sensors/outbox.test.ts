@@ -7,7 +7,12 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { SensorAck, SensorBatch } from "@tentacle/protocol";
-import { SENSOR_BATCH_MAX_VALUES, SENSOR_PUSH_MAX_BYTES } from "@tentacle/protocol";
+import {
+  SENSOR_BATCH_MAX_VALUES,
+  SENSOR_PUSH_MAX_BATCHES,
+  SENSOR_PUSH_MAX_BYTES,
+  SensorPushParamsSchema,
+} from "@tentacle/protocol";
 import {
   type AppendInput,
   type OutboxEntry,
@@ -99,7 +104,7 @@ describe("resync (state after a daemon restart, F13)", () => {
     let state = emptyOutbox();
     state = append(state, input(), 0).state;
     state = append(state, input(), 0).state;
-    const next = resync(state, []);
+    const next = resync(state, [], "computer-a");
     expect(next.entries).toHaveLength(2);
     expect(nextPush(next).batches.map((b) => b.seq)).toEqual([0, 1]);
   });
@@ -107,7 +112,7 @@ describe("resync (state after a daemon restart, F13)", () => {
   test("a daemon ahead of a reinstalled phone raises nextSeq (F-reinstall)", () => {
     // Mutation: drop the `max(nextSeq, hw + 1)` raise → the next append reuses
     // seq 0 and the daemon (hw 500) would dedup it away.
-    const state = resync(emptyOutbox(), [ackOf({ seq: 500 })]);
+    const state = resync(emptyOutbox(), [ackOf({ seq: 500 })], "computer-a");
     expect(append(state, input(), 0).seqs).toEqual([501]);
   });
 });
@@ -217,5 +222,110 @@ describe("nextPush", () => {
     for (const entry of state.entries) expect(validateBatch(entry.batch).ok).toBe(true);
     const times = state.entries.flatMap((entry) => sampleTimes(entry.batch));
     expect(times).toEqual(dt.map((d) => t0 + d));
+  });
+});
+
+describe("S5: nextPush caps the batch count (defect 1)", () => {
+  test("a 6 h backlog of small batches ⇒ ≤ 256 batches and a schema-valid push", () => {
+    // Mutation: drop the count cap → 2 160 batches, the schema refuses the push.
+    let state = emptyOutbox();
+    for (let i = 0; i < 2_160; i++) {
+      state = append(
+        state,
+        input({ t0: 1_000 + i * 10_000, hz: 1, v: Array(10).fill(72) }),
+        0,
+      ).state;
+    }
+    const push = nextPush(state);
+    expect(push.batches.length).toBe(SENSOR_PUSH_MAX_BATCHES);
+    expect(push.batches.map((b) => b.seq)).toEqual(Array.from({ length: 256 }, (_, i) => i));
+    const params = { sentAt: 1, sources: [], batches: push.batches };
+    expect(SensorPushParamsSchema.safeParse(params).success).toBe(true);
+  });
+
+  test("an explicit smaller maxBatches is honoured", () => {
+    let state = emptyOutbox();
+    for (let i = 0; i < 5; i++) state = append(state, input({ t0: 1_000 + i }), 0).state;
+    expect(nextPush(state, SENSOR_PUSH_MAX_BYTES, 2).batches.map((b) => b.seq)).toEqual([0, 1]);
+  });
+
+  test("the first entry is always taken, even over a shrunk budget (rev 1, finding 2)", () => {
+    // Mutation: break before the first entry → [] for ever (a stuck queue).
+    const ecg = Array.from({ length: 7_800 }, (_, i) => (i % 2000) - 1000);
+    let state = append(emptyOutbox(), input({ channel: "ecg", hz: 130, v: ecg }), 0).state;
+    state = append(state, input({ channel: "ecg", hz: 130, v: ecg, t0: 70_000 }), 0).state;
+    const first = (state.entries[0] as OutboxEntry).batch;
+    expect(size(first)).toBeGreaterThan(16 * 1024);
+    const push = nextPush(state, 16 * 1024);
+    expect(push.batches.map((b) => b.seq)).toEqual([0]);
+  });
+});
+
+describe("S5: resync remembers its target (defect 2)", () => {
+  const three = () => {
+    let state = emptyOutbox();
+    for (let i = 0; i < 3; i++) state = append(state, input({ t0: 1_000 + i }), 0).state;
+    return state;
+  };
+
+  test("a fresh outbox (no target) meeting hw = 500 re-sequences, drops nothing", () => {
+    // Mutation: drop seq ≤ hw regardless of target → 0 entries (silent loss).
+    const next = resync(three(), [ackOf({ seq: 500 })], "computer-a");
+    expect(next.entries.map((e) => [e.batch.t0, e.batch.seq])).toEqual([
+      [1_000, 501],
+      [1_001, 502],
+      [1_002, 503],
+    ]);
+    expect(next.target).toBe("computer-a");
+    expect(append(next, input(), 0).seqs).toEqual([504]);
+  });
+
+  test("a different target re-sequences too", () => {
+    const sentToA = resync(three(), [], "computer-a");
+    const next = resync(sentToA, [ackOf({ seq: 1 })], "computer-b");
+    expect(next.entries.map((e) => e.batch.seq)).toEqual([2, 3, 4]);
+    expect(next.target).toBe("computer-b");
+  });
+
+  test("the same target keeps the F4 rule: seq ≤ hw dropped", () => {
+    const sentToA = resync(three(), [], "computer-a");
+    const next = resync(sentToA, [ackOf({ seq: 1 })], "computer-a");
+    expect(next.entries.map((e) => e.batch.seq)).toEqual([2]);
+  });
+
+  test("a mixed key [5, 11] with hw = 10 on another target ⇒ [11, 12], order kept", () => {
+    // Mutation: re-sequence only the entries ≤ hw → [11, 11] (a collision);
+    // re-sequence without keeping the order → t0 order broken.
+    let state = append(emptyOutbox(), input({ t0: 1 }), 0).state;
+    state = {
+      ...state,
+      nextSeq: { [outboxKey("polar:H10", "hr")]: 12 },
+      entries: [
+        { batch: { ...(state.entries[0] as OutboxEntry).batch, seq: 5, t0: 1 }, addedAt: 0 },
+        { batch: { ...(state.entries[0] as OutboxEntry).batch, seq: 11, t0: 2 }, addedAt: 0 },
+      ],
+    };
+    const next = resync(state, [ackOf({ seq: 10 })], "computer-b");
+    expect(next.entries.map((e) => [e.batch.t0, e.batch.seq])).toEqual([
+      [1, 11],
+      [2, 12],
+    ]);
+    expect(append(next, input(), 0).seqs).toEqual([13]);
+  });
+
+  test("the target survives append, ack and expire", () => {
+    // Mutation: `append` rebuilds the state without `...state` → target lost,
+    // and the next same-computer resync re-sequences instead of trimming.
+    let state = resync(three(), [], "computer-a");
+    state = append(state, input({ t0: 9_000 }), 0).state;
+    state = ack(state, [ackOf({ seq: 0 })]);
+    state = expire(state, 0).state;
+    expect(state.target).toBe("computer-a");
+  });
+
+  test("the target survives a JSON round trip", () => {
+    const state = resync(three(), [], "computer-a");
+    const revived = JSON.parse(JSON.stringify(state)) as OutboxState;
+    expect(resync(revived, [ackOf({ seq: 0 })], "computer-a").entries).toHaveLength(2);
   });
 });

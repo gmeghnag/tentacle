@@ -244,6 +244,8 @@ import {
   keychainKV,
   pushKeychain,
 } from "./src/secure-kv.ts";
+import type { SensorDialDeps } from "./src/sensor-link.ts";
+import { createAppSensorRecorder } from "./src/sensor-recorder-expo.ts";
 import { sentPhotoSource } from "./src/sent-photos.ts";
 import { createFreshSession, createSessionController } from "./src/session-controller.ts";
 import type { InfoPort } from "./src/session-info-controller.ts";
@@ -865,6 +867,23 @@ function adaptPick(
   );
 }
 
+/**
+ * The dial deps every link to computer `id` shares (docs/feat/mobile-sensors.md
+ * S5 Design 7): the main link and the sensor link use ONE definition, so the
+ * two cannot drift. Without `diagnosis` on purpose: the main link adds the
+ * per-computer `diagnoserFor(id)`, the sensor link its own (rev 1, finding 6).
+ */
+function dialDeps(id: string): SensorDialDeps {
+  return {
+    WebSocket: WebSocket as never,
+    random: phoneRandom,
+    kem: PHONE_KEM.kem,
+    signers: PHONE_SIGNERS,
+    log: APP_LOG,
+    onAnswered: (address) => KEYCHAIN_STORE.setLastAddress(id, address),
+  };
+}
+
 const LINKS = createLinkRegistry<ComputerLink>({
   open: async (id, wanted) => {
     // Read the record WITH its key from the store, every time: the key lives
@@ -874,15 +893,7 @@ const LINKS = createLinkRegistry<ComputerLink>({
       throw new Error(`unknown computer ${id}`);
     }
     RECORDS.set(id, record);
-    const link = await openComputer(record, {
-      WebSocket: WebSocket as never,
-      random: phoneRandom,
-      kem: PHONE_KEM.kem,
-      signers: PHONE_SIGNERS,
-      diagnosis: diagnoserFor(id),
-      log: APP_LOG,
-      onAnswered: (address) => KEYCHAIN_STORE.setLastAddress(id, address),
-    });
+    const link = await openComputer(record, { ...dialDeps(id), diagnosis: diagnoserFor(id) });
     // Removed or re-paired while dialling: close it before anything learns of it.
     if (!wanted()) {
       void link.close().catch(() => {});
@@ -970,6 +981,20 @@ async function createOnComputer(computerId: string, sessionId: string) {
  * record. All three are only true of the record they were built from, so they
  * go together (`computer-memory.ts`).
  */
+/**
+ * The phone's sensor runtime (docs/feat/mobile-sensors.md S5): null without the
+ * native module. Its link is session-less and never in `LINKS` / `LIVE_LINKS` /
+ * `CLIENTS` (F-S5-15). No UI before S6: recording starts only from the native
+ * flag a dev harness sets.
+ */
+const SENSORS = createAppSensorRecorder({
+  source: SOURCE,
+  dialDeps,
+  log: (event, fields) => {
+    APP_LOG.log("info", "sensors", { event, ...fields });
+  },
+});
+
 const MEMORY: ComputerMemory<ComputerLink> = {
   links: LINKS,
   diagnoses: DIAGNOSES,
@@ -979,6 +1004,8 @@ const MEMORY: ComputerMemory<ComputerLink> = {
   // a live feed would outlive the record it was published from.
   artifactCache: ARTIFACT_CACHE,
   feeds: ARTIFACT_FEEDS,
+  // A removed or re-paired computer's sensor link goes with it (F-S5-7).
+  ...(SENSORS === null ? {} : { sensors: SENSORS }),
   // The extension's copy of the paired computers and their pinned keys follows
   // every store change (docs/feat/mobile-notifications.md Design 6 / N4).
   pushDirectory: () =>

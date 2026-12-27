@@ -86,7 +86,9 @@ describe("no build-time computer, no build-time token (F-H4)", () => {
     // `shell-rows-store.ts` decides and stays pure. The live view's «Qualità»
     // choice (docs/feat/live-video-hd.md) an eleventh: `live-quality-store.ts` decides.
     // The permission to pair (docs/feat/app-privacy-consent.md) a twelfth:
-    // `pair-consent-store.ts` decides.
+    // `pair-consent-store.ts` decides. The sensor target (docs/feat/mobile-sensors.md
+    // S5 Design 8) a thirteenth: `sensor-target-store.ts` decides, and the runtime's
+    // one wiring file `sensor-recorder-expo.ts` binds it.
     expect(
       importers
         .map((path) =>
@@ -107,6 +109,7 @@ describe("no build-time computer, no build-time token (F-H4)", () => {
       "src/pair-consent-expo.ts",
       "src/photo-settings-expo.ts",
       "src/secure-kv.ts",
+      "src/sensor-recorder-expo.ts",
       "src/shell-rows-expo.ts",
       "src/voice-settings-expo.ts",
     ]);

@@ -123,6 +123,9 @@ import {
   type SeedTitle,
   type SendNowMessage,
   type SendNowTarget,
+  type SensorPushParams,
+  type SensorPushResult,
+  type SensorStateResult,
   type SessionCapabilitiesWire,
   type SessionContextResult,
   type SessionListParams,
@@ -1612,6 +1615,32 @@ export class RemoteClient {
     }
     return this.call(this.peer, Method.DevicePushRegister, params).then(
       (result) => result as DevicePushRegisterResult,
+    );
+  }
+
+  /**
+   * Send one batch of sensor samples (`sensor/push`, docs/feat/mobile-sensors.md
+   * S5 Design 2), shaped like `pushRegister`: rejects while the link is down,
+   * an older daemon rejects with `MethodNotFound`, params go verbatim. Never
+   * re-sent after a drop — the phone's uploader owns retry, and a resend is a
+   * NEW push of the same seqs, which the daemon's dedup makes idempotent.
+   */
+  sensorPush(params: SensorPushParams): Promise<SensorPushResult> {
+    if (!this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
+    return this.call(this.peer, Method.SensorPush, params).then(
+      (result) => result as SensorPushResult,
+    );
+  }
+
+  /** The daemon's high-water seqs for this device (`sensor/state`), after every (re)connect. */
+  sensorState(): Promise<SensorStateResult> {
+    if (!this.up && this.channelFactory) {
+      return Promise.reject(new Error("not connected to the daemon"));
+    }
+    return this.call(this.peer, Method.SensorState, {}).then(
+      (result) => result as SensorStateResult,
     );
   }
 

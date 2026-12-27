@@ -8,6 +8,7 @@ import type {
   NativeBatch,
   NativeBatches,
   NativeSensorInfo,
+  ProtectResult,
   SensorPort,
   SensorPortEvent,
   SensorSnapshot,
@@ -30,7 +31,8 @@ export type FakeCall =
   | { kind: "pair"; peripheralId: string }
   | { kind: "forget"; sensor: string }
   | { kind: "setRecording"; on: boolean }
-  | { kind: "drain" };
+  | { kind: "drain" }
+  | { kind: "protect"; uri: string; createDirectory: boolean };
 
 export class FakeSensorPort implements SensorPort {
   readonly calls: FakeCall[] = [];
@@ -83,6 +85,14 @@ export class FakeSensorPort implements SensorPort {
     const out = this.buffered;
     this.buffered = { batches: [], dropped: 0, malformed: 0 };
     return out;
+  }
+
+  async protect(uri: string, o: { createDirectory: boolean }): Promise<ProtectResult> {
+    this.calls.push({ kind: "protect", uri, createDirectory: o.createDirectory });
+    return {
+      protection: "NSFileProtectionCompleteUntilFirstUserAuthentication",
+      excludedFromBackup: true,
+    };
   }
 
   addListener(listener: (event: SensorPortEvent) => void): () => void {
