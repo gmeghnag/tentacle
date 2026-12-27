@@ -1614,3 +1614,39 @@ Same-config reference range 34–41/44, so +1 is noise. Summed wall time is high
 **Unverified:** the harness bench vs `main` (orchestrator, gates the merge). Cross-task
 interleavings outside what the fuzz drives (hooks, sub-agents' own asks, desktop/browser
 tools) rest on the await-parity argument + the full gate.
+
+## Review — S2b
+
+*— claude-opus-5-5 (fresh context; SAME model as the planner and the executor: shared blind spots possible — a different model is still advisable before merge), 2026-12-27 — scope: `80c1f7fd3` only*
+
+**VERDICT: APPROVE** (findings are nits / S3 debt; the harness bench stays the orchestrator's merge gate).
+
+**Gate.** `bun run check`: typecheck + lint clean (4118 files); test run 1 **30814 pass, 29 skip, 1 fail** — `cli/test/desktop-guard-worker-journey.test.tsx` J3 (last guard verdict missing after `dispose`), while another worktree's full gate ran concurrently on this machine; alone 3/3 pass, 8 concurrent copies 8/8 pass, full `bun run test` rerun **30815 pass, 29 skip, 0 fail** (30844 tests, 2167 files). Load flake, not reproduced; no path from the diff to the guard record found.
+
+**Acceptance 1.** `git diff --diff-filter=MDR main -- packages/{agent,providers,core,daemon,cli}/test` = empty. Since `1fb48208`, the only test change is `kernel/test/loop.test.ts` (drift 1: import + `tool_phase`/`history_commit`, the branch's own S2a test — justified). Goldens: no fixture or golden test touched by `80c1f7fd3`, no re-record; 50/50 green.
+
+**Mutations (each reverted, `cmp` byte-identical, `git status` clean).**
+| # | Mutation | Result |
+|---|---|---|
+| i | `agent.ts` `authorize` → kernel `allowAll` | 28 red (permission 15, engine-runtime single broker pod/attach/reconnect, wiring, acp-journey) |
+| ii | `executor.ts` `authorizeOf` → `allowAll` | same 28 red |
+| 3 | drop `laneOf: spawnKindOf` | 9 red (parallel-agents + goldens) |
+| 4 | drop `transform` (pipeline + spill) | 8 red |
+| 5 | drop `reconcile` (`keepDenialReply`) | 1 red |
+| 6 | `intercept` never runs `runContextReset` | 15 red |
+| 7 | `onCall` no-op (`otherCallSinceReset`) | 1 red |
+| 8 | alone call ignores the cancel in the `running` hop | 1 red |
+| 9 | `history_commit` before the push (alone) | 3 red |
+| 10 | Part B `inHand` not pushed | 1 red |
+| 11 | `authorize` hook as `async … await` (one extra tick) | **0 red**, fuzz 0/1000 seeds differ |
+
+**Fuzz.** The executor's `.tentacle/tmp/devkit-s2b/fuzz.ts`, pre-S2b `agent/src` (verified = `1fb48208`'s `agent.ts`) vs HEAD: 1000 seeds byte-identical.
+
+**Attacks tried.** (a) Any other caller of `runRound` without `authorize` in `packages/*/src`, `apps/*/src`: none — only `kernelToolRound` (devkit, by plan). (b) Line-by-line old `runToolCalls`/`runGroup`/`finishCall`/`executeCall` vs kernel: same signals (round `signal` for the abort check and the alone transform, `toolContext.signal` for the hop, group phases, finish), same H4 banner (`hook` via `modified`), same `timed`/`timeSpan` nesting, same Part B finallies — no difference found. (c) Auto-accept: lives in `authorizeCall`/broker, untouched; covered by mutation i/ii. (d) S2a review-2 finding 1 (privacy notice) already fixed in S2a round 3.
+
+**Findings.**
+1. *(nit, test gap)* Await parity at the hook boundary is argued, not pinned: mutation 11 survives the suite and the fuzz. Harmless today (the code adds no tick); a future hook refactor would not be caught.
+2. *(S3 debt)* Two exported `allowAll` of different types — `@tentacle/core` (a `PermissionRequester`) and `@tentacle/kernel` (an authorizer) — and `runRound`/`allowAll`/`kernelToolRound` on the kernel root barrel. S3 must keep them off the public façade (decision 4) and should rename the kernel one (e.g. `authorizeAll`) so an import mix-up cannot read as "the default broker".
+3. *(unverified)* Harness bench vs `main` — orchestrator, gates the merge.
+
+**Executor behaviour.** Execution is accurate: every cited claim checked held (mutation counts differ — 19 vs my 28 — only because I ran two more files, `wiring` and `acp-journey`). Drift is disclosed and justified.
