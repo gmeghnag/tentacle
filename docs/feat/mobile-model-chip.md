@@ -1,6 +1,6 @@
 # feat/mobile-model-chip — The model as a filled pill next to «+» in the phone composer
 
-> **Status:** implementation (awaiting approval)
+> **Status:** implementation (revision 2, awaiting approval; needs the owner OK on the secondary word)
 > **Branch:** `feat/mobile-model-chip`
 > **Size:** M · **Blast:** contained (mobile UI; no protocol, daemon or persistence change) · **Suited:** Sonnet executes; standard in-context Review
 > **Changelog:** `changelog.d/mobile-model-chip.changed.md` (one bullet: the model moves from the session header to a pill in the composer)
@@ -102,7 +102,7 @@ In dependency order:
 
 Red before green (§9): the new tests are written first against the missing module / the old `headerModel`, shown failing on the assertion, then green; the header test is red on the current code because `headerModel` is still produced.
 
-- `model-chip.test.ts`: `splitModelName` cases (plain, `:tag`, vendor prefix, date suffix, empty, very long); `modelChipView` (undefined model → invisible; `canModel` false → `locked`, label says locked); `chipPress` (locked → toast, unlocked → open-models); `MODEL_LOCKED_TOAST` exact text; `modelChipMaxWidth` (402-pt row keeps the input ≥ 80 pt; never negative on tiny widths).
+- `model-chip.test.ts`: `splitModelName` cases (plain, `:tag`, `x/qwen3:8b`, `a/b:tag/c`, a dated id stays whole, empty, very long); `modelChipView` (undefined model → invisible; `canModel` false → `locked`, label says locked); `chipPress` (locked → toast, unlocked → open-models); `MODEL_LOCKED_TOAST` exact text; `modelChipMaxWidth` (402-pt row keeps the input ≥ 80 pt; never negative on tiny widths).
 - `chat-header.test.ts`: `headerSubtitle({folder})` → label/a11y from the folder only, invisible when no folder (**red now**: the function does not exist; the old guard also required `headerModel === null`). `session-view-header.test.ts` keeps its `headerModel` cases (the hub uses it).
 - `session-store.test.ts`: `view.modelChip`/`view.modelToast` have entries repainting `composer`; `view.headerModel` repaints `hub` only.
 - Controller test with the existing fakes: `tapModelChip` with `models`+`setModel` → `openModels` ran (`modelSheet` non-null); without them → toast set, `modelSheet` null, the injected `announce` spy called with `MODEL_LOCKED_TOAST`; toast clears after its timeout (fake timer) and on dispose; `canSwitchModel()` re-read after a handle change.
@@ -110,7 +110,7 @@ Red before green (§9): the new tests are written first against the missing modu
 - No component tests (the TUI-style harness does not render RN); the render is covered by the simulator QA and the Maestro flow.
 - **Core journey** (single client, no cross-principal): Maestro `55b-model-chip` above is the journey (tap pill → sheet → pick → pill shows the new model; header has no model). The locked → toast branch is covered by the controller test only (no Maestro fixture reaches it). Written red-first: on the pre-feature build the first `assertVisible composer-model-chip` fails.
 
-**Simulator QA plan (headless, simulators only, never a physical device):** build for simulator `0FA4B51F` (iPhone 17 Pro, 402 pt) and one wide device; screenshots saved under `.tentacle/tmp/mobile-model-chip/` and pasted by name into Execution: (1) rest, short model; (2) long model name; (3) 4-line draft with the keyboard open; (4) locked session + toast — NOT reachable on the real harness (always offers `models`); shown only by forcing the controller test's locked handle is impossible on device, so the toast gets a screenshot only if a build flag/fixture is added (out of scope; the owner is told); (5) the sheet opened from the pill; (6) **the session header** — title + folder only, no model, in idle, running, offline; (7) light and dark; (8) largest Dynamic Type. Metro/simulator processes started by the executor are stopped by pid at the end.
+**Simulator QA plan (headless, simulators only, never a physical device):** build for simulator `0FA4B51F` (iPhone 17 Pro, 402 pt) and one wide device; screenshots saved under `.tentacle/tmp/mobile-model-chip/` and pasted by name into Execution: (1) rest, short model; (2) long model name; (3) 4-line draft with the keyboard open; (4) locked + toast: NOT reachable on the real harness (its daemon always offers `models`), so no screenshot; controller test only; (5) the sheet opened from the pill; (6) **the session header** — title + folder only, no model, in idle, running, offline; (7) light and dark; (8) largest Dynamic Type. Metro/simulator processes started by the executor are stopped by pid at the end.
 
 **Validation:** `bun test apps/mobile/test/model-chip.test.ts` per slice → full `bun run check`; lint baseline clean (§6).
 
