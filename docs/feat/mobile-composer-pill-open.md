@@ -168,4 +168,45 @@ Red first (§9): written against the missing functions/fields, shown failing on 
 
 ## Review
 
-*— (not started)*
+*— claude-sonnet-5-5, 2026-12-28 (fresh context, same model family as the executor: shared blind spots possible)*
+
+**VERDICT: APPROVE** (two test-coverage nits, below; no code change required).
+
+**Gate.** `bun run check` green: typecheck + lint clean, **30964 pass, 0 fail, 29 skip** (the opt-in skips). The four task test files alone: 71 pass.
+
+**Mutation non-vacuity** (each applied, test run, reverted; tree clean afterwards):
+
+| Mutation | Result |
+|---|---|
+| `showPill` ignores `chip` on the open shape | 3 fail |
+| compact row shows the pill | 2 fail |
+| `SEND_NOW_W` 96 → 90 | 4 fail |
+| `GAP` 4 → 5 | 4 fail |
+| `blur` ignores `pressing` | 2 fail |
+| `focus` keeps `blurPending`/`pressing` | 2 fail |
+| `onPressOut` removed from `Composer.tsx` | **0 fail (survives)** |
+| `modelChipMaxWidth(...)` unwired (fixed 200) in `Composer.tsx` | **0 fail (survives)** |
+
+**Nits (test gaps, not behaviour; code is correct today).**
+1. `ui/Composer.tsx` `onPressOut={() => dispatchFocus("pressOut")}` is not pinned: the source-grep in `composer-field-layout.test.ts` covers `onFocus`/`onBlur`/`dispatchFocus`, not the pill's press wiring. Without it `pressing` stays true after a tap and a later blur is held until the pill unmounts. Add one `toContain` for `onPressIn`/`onPressOut`.
+2. The budget call in `Composer.tsx` (`modelChipMaxWidth({ windowWidth, fontScale, sendNow, caption, micShown, slotShown })`) is not pinned: unwiring it passes every test. Add a source-grep for the call.
+
+**Attacks tried.**
+1. *Pill tap vs blur race* — reducer reviewed: `focus` clears `pending`/`pressing`, `pressOut` idempotent, stale key resets, effect ends a press when the pill unmounts; stale-closure in `dispatchFocus` is harmless (pressIn/pressOut/blur are separate renders). Nothing found.
+2. *N2 first-frame jump* — `onLayout`/`clusterWidth`/`chipExtra` are gone from the source; `qa-first-frame` at 390 and 402 is identical to the rest frame. Holds.
+3. *Protocol/wire* — `git diff main...HEAD` touches only `apps/mobile`, `tools/mockup-kit/generated`, `changelog.d`, `docs`; no `packages/`, no `protocol.d/`. No protocol change.
+4. *Locked state* — `chipPress` and `ModelChip` look are unchanged; locked → toast, never the sheet (existing controller test, in the green gate). The harness cannot reach it, so no screenshot (as stated in Execution).
+5. *Budget with the mic* — the simulator has no mic, so the 108/120 pt (with-mic) budget is verified only by unit literals, not on screen. Not verified; needs the owner's phone.
+
+**Screenshots vs variant C** (viewed the 390 light set in full, 390 xxxl send-now-open, 402 dark rest; 390 width confirmed: 1170 px ÷ 3):
+- At rest: one row, `+` · «Message tentacle» whole, no pill — matches C a/b (402 dark too). The mic is absent on the simulator, so the right edge differs from C by that only.
+- First frame: already final, no jump.
+- Focused, empty: text on top, `+` · pill · ↑ below — matches C d.
+- Long name + Send now, rest: `+` · Send now · ■, no hint — matches C c. Open: hint on row 1, row 2 `+` · `qwen3.8-27b-n… high` · Send now · ■; the input is never squeezed. xxxl: `qwen… high`, still one line, input intact.
+- Draft of 3 lines + long name: pill whole beside `+`, ↑ right.
+
+**Maestro.** I did **not** re-run `55b-model-chip` on the M1 (a Release iOS build there was not worth the cost for a review that found the code and screenshots consistent); the evidence is Execution's record (PASS ×5, pill tap with the keyboard up opens the sheet), the flow file diff (it asserts exactly that) and `e2e-flows.test.ts` green in the gate. Say-so rather than assume: if a fresh run is wanted, it is one `--remote-only` pass. No 390-pt run of my own either; the executor's iPhone 17e shots are the 390 evidence. I started no sim/Metro/M1 process and left nothing to clean there.
+
+**What holds.** The pill is out of the compact row, so nothing is measured; the budget is a pure function with independent literals; the shape rule is the existing `composerShape`; the deferred blur is pure and tested; docs carry no host details.
+
+**Executor behaviour.** Followed red-first and recorded its drift and its uncovered cases honestly (no mic on the sim, locked case, AX Dynamic Type); the only miss is the two unpinned wirings above. Live use on the owner's phone is still pending, so the task stays in `execution`.
