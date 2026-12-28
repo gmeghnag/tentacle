@@ -3775,3 +3775,32 @@ Timeouts / contended / infra: 0 of 44 in both. Flips (n=2): go-ledgerd, git-mult
 **What holds:** sub-slicing S3c-1 → S3c-2 with no `loop.ts` change; the shim pattern; the one-ladder rule; keeping `system` at index 0 by identity; the live thinking-block check as the first step; and the honest owner questions.
 
 **How the planner behaved:** precise citations, with only small line drift. It did overclaim twice: «tentacle's rule» for the estimate, and «the goldens» for byte-identity. Those two claims carry the plan's correctness, which is why the verdict is REQUEST-CHANGES.
+
+## Plan review — S3c, round 2
+
+*— claude-opus-5-5, 2026-12-28 (fresh context; SAME model as the planner; plan only, no code)*
+
+**VERDICT: APPROVE.** Each round-1 finding is answered. The new citations check out against the code. What is left is a set of test-precision nits that Execution can fold in.
+
+| Finding | Revision | Verified |
+|---|---|---|
+| 1 Anchor | R1: kernel twin `estimatePrompt`, with the anchor taken by identity from `onUsage`, the tools counted, a 3-chars counter, and the anchor dropped at commit | TRUE: `renderForModel` `context-awareness.ts:62` is tentacle-only, so a twin rather than a move is right; `anchors.delete` `agent.ts:1744`; `charsPerToken: 3` `compact.ts:275`; tokenize count `openai.ts:378-386` |
+| 2 Move list | R2: one `CompactError` (re-exported); `summarizeText` stays and imports `collectSummary`/`cutReason`/`cutCause`; the texts become a `messages` parameter | TRUE; no other `CompactError` user outside agent (grep) |
+| 3 Usage | R3: summed in `runSummaryChunk`/`splitChunk`; nothing added for a pre-send refusal or a thrown refusal | TRUE (`compact.ts:357-359`, `:376-384`) |
+| 4 Golden | R4: `compact-golden.test.ts` on `main` first, with mutation non-vacuity; the overhead reads `prompts`; the bench gate becomes a checkable `auto_compact` count | TRUE: `prepareCompaction` `agent.ts:1514-1545` is the right entry |
+| 5 Probe | R5: assigned per instance; asserted at the provider AND through `Agent.contextUsage` | TRUE (`serverWindow` is private, `agent.ts:2507`, so going through `contextUsage` is right) |
+| 6 Async | R6: `run.result` rejects; split 8a/8b; test 7 compares the fetch log | consistent with `run.ts:44` |
+| 7 Nits | R7 a–c | OK |
+
+**Nits for Execution (not blocking):**
+1. Test 12's numbers must be red against the devkit's REAL unanchored estimate: 3 chars/token plus the tool JSON, not «the 4-chars heuristic». Pick a history where that estimate is under `full` and the anchored 7 900 is over it. Check it against `planContextBudget`'s margin and reserve for 8k, and record the arithmetic in Execution.
+2. The golden covers only the bounded path. Add one recording of the unbounded call (`prepareCompaction` with no window, `compact.ts:226-233`) and one with a carried skill (`renderMessage`'s `kept` line, `:74`). Both are cheap and both sit on the moved code.
+3. `ContextWindowFullError.usage` (R7c) is a new public field. Add it to the design's type line and to the `.d.ts` snapshot.
+
+**Attacks tried:**
+- The twin vs the original on the devkit's messages: same algorithm, and `renderForModel` is a no-op there (no `contextUsage`/`media`/`dateStamp`). Holds.
+- A per-instance probe vs the retry wrapper: the wrapper's method returns `inner?.()` → `undefined`. Holds.
+- Usage on a mid-stream throw: nothing is reported, and nothing is invented. Holds.
+- The bench gate is now falsifiable (zero `auto_compact` events → fail). Holds.
+
+**How the planner behaved:** every finding was accepted, the corrected premises carry their citations, and nothing was over-claimed this round.
