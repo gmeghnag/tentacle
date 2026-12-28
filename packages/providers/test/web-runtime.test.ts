@@ -15,10 +15,25 @@ const SRC = resolve(import.meta.dir, "../src");
 const ENTRY = resolve(SRC, "web.ts");
 const PACKAGES = resolve(import.meta.dir, "../..");
 
-/** `@tentacle/<pkg>` → its barrel, as the workspace resolves it. */
+/**
+ * `@tentacle/<pkg>` → its barrel, and `@tentacle/<pkg>/<sub>` → its `exports`
+ * entry (tentacle imports `@tentacle/kernel/internal`, docs/feat/tentacle-devkit.md
+ * S3a), as the workspace resolves them.
+ */
 function workspaceEntry(spec: string): string | undefined {
-  const pkg = /^@tentacle\/([^/]+)$/.exec(spec)?.[1];
-  return pkg === undefined ? undefined : resolve(PACKAGES, pkg, "src/index.ts");
+  const match = /^@tentacle\/([^/]+)(\/.+)?$/.exec(spec);
+  const pkg = match?.[1];
+  if (pkg === undefined) {
+    return undefined;
+  }
+  if (match?.[2] === undefined) {
+    return resolve(PACKAGES, pkg, "src/index.ts");
+  }
+  const manifest = JSON.parse(readFileSync(resolve(PACKAGES, pkg, "package.json"), "utf8")) as {
+    exports?: Record<string, string>;
+  };
+  const target = manifest.exports?.[`.${match[2]}`];
+  return target === undefined ? undefined : resolve(PACKAGES, pkg, target);
 }
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });

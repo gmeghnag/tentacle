@@ -513,17 +513,9 @@ async function readSelected(
   return resolved;
 }
 
-/**
- * An image's bytes cannot be verified: no Web Crypto (a browser outside a secure
- * context). Thrown BEFORE anything is sent — never every image silently skipped,
- * never an image sent unverified. Bun and Node always have `crypto.subtle`.
- */
-export class ImageVerifyUnavailableError extends Error {
-  override name = "ImageVerifyUnavailableError";
-  constructor() {
-    super("images need Web Crypto (crypto.subtle): serve from https or localhost");
-  }
-}
+// Moved to the leaf `errors.ts` (docs/feat/tentacle-devkit.md S3, R1): the same class, re-exported.
+import { ImageVerifyUnavailableError } from "../errors.ts";
+export { ImageVerifyUnavailableError };
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const subtle = globalThis.crypto?.subtle;

@@ -11,7 +11,7 @@ import type {
   KernelMessage,
   ModelProvider as KernelModelProvider,
   ReasoningRecord,
-} from "@tentacle/kernel";
+} from "@tentacle/kernel/internal";
 import type { AttachmentRef } from "@tentacle/protocol";
 import type { DateStamp } from "./current-date.ts";
 import type { ScheduledFire } from "./scheduled-fire.ts";
@@ -35,8 +35,8 @@ export type {
   ToolCall,
   ToolDefinition,
   Usage,
-} from "@tentacle/kernel";
-export { tokenCount } from "@tentacle/kernel";
+} from "@tentacle/kernel/internal";
+export { tokenCount } from "@tentacle/kernel/internal";
 
 export interface ChatMessage extends KernelMessage {
   /**

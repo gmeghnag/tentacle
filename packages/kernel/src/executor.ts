@@ -143,10 +143,11 @@ export interface RoundInput<
   /** A call's context; `emit` interleaves its live progress into the round's stream. */
   readonly context: (call: ToolCall, emit: (event: E) => void) => C;
   /**
-   * Phase 1 of a call: authorize it. Absent = the built-in allow-all
-   * (`allowAll`) — a devkit with no `approve`. Tentacle always passes its gate.
+   * Phase 1 of a call: authorize it. REQUIRED (docs/feat/tentacle-devkit.md
+   * S3a: an optional authorizer failed open): tentacle passes its gate, the
+   * devkit `authorizeAll` or its `approve` authorizer.
    */
-  readonly authorize?: (call: ToolCall, ctx: C, opts: AuthorizeOptions) => Promise<Prepared<R>>;
+  readonly authorize: (call: ToolCall, ctx: C, opts: AuthorizeOptions) => Promise<Prepared<R>>;
   /** Run the tool (never rejects: a failure is an error result). */
   readonly run: (call: ToolCall, args: string, ctx: C) => Promise<R>;
   /** Wraps a run (tentacle: its trace span), `phase` = `tool:<name>`. */
@@ -197,21 +198,27 @@ type GroupItem<E, R> =
   | { readonly kind: "event"; readonly event: E }
   | { readonly kind: "done"; readonly index: number; readonly run: ToolRun<R> };
 
-/** The built-in authorizer: every call runs with the model's arguments. */
-export async function allowAll(call: ToolCall): Promise<RunPrepared> {
+/**
+ * The allow-all authorizer: every call runs with the model's arguments. Named
+ * apart from `@tentacle/core`'s `allowAll` (a `PermissionRequester`), and only
+ * in `./internal`: it is passed explicitly, never a default.
+ */
+export async function authorizeAll(call: ToolCall): Promise<RunPrepared> {
   return { kind: "run", call, args: call.arguments, input: parseCallArguments(call.arguments) };
 }
 
 /**
  * The devkit's round over `KernelTool`s, as a loop `runTools` hook appending
- * to `messages`: no `authorize` (the built-in allow-all), no scheduling facts
- * (every call alone, in order), no interceptor — so its outcome is always
- * `undefined`. An unknown tool is an error result.
+ * to `messages`: `authorize` passed explicitly (default `authorizeAll`; the
+ * façade's `approve` authorizer), no scheduling facts (every call alone, in
+ * order), no interceptor — so its outcome is always `undefined`. An unknown
+ * tool is an error result.
  */
 export function kernelToolRound<M extends KernelMessage>(
   tools: readonly KernelTool[],
   messages: M[],
   signal?: AbortSignal,
+  authorize: (call: ToolCall) => Promise<Prepared<KernelToolResult>> = authorizeAll,
 ): (calls: readonly ToolCall[]) => AsyncGenerator<ExecutorEvent<KernelToolResult>, undefined> {
   const byName = new Map(tools.map((tool) => [tool.name, tool]));
   const toolSignal = signal ?? new AbortController().signal;
@@ -228,6 +235,7 @@ export function kernelToolRound<M extends KernelMessage>(
       signal,
       toolSignal,
       context: (call) => ({ signal: toolSignal, toolCallId: call.id }),
+      authorize: (call) => authorize(call),
       run: (call, args, ctx) => {
         const tool = byName.get(call.name);
         return tool
@@ -344,7 +352,7 @@ export async function* runRound<
       // our own stream while it runs, then yield the final result.
       const progress = new EventQueue<E>();
       const ctx = input.context(call, (event) => progress.push(event));
-      const prepared = await authorizeOf(input)(call, ctx, {
+      const prepared = await input.authorize(call, ctx, {
         beforeStart: input.beforeResumedCall,
       });
       let run: ToolRun<R> & { input: unknown };
@@ -477,7 +485,7 @@ async function* runGroup<
       }
       yield { type: "tool_start", id: call.id, name: call.name, arguments: call.arguments };
       const ctx = input.context(call, (event) => queue.push({ kind: "event", event }));
-      const prepared = await authorizeOf(input)(
+      const prepared = await input.authorize(
         call,
         ctx,
         head !== undefined ? { groupStart: head } : {},
@@ -622,13 +630,6 @@ async function* runGroup<
   }
 }
 
-/** The caller's authorizer, or the built-in allow-all when it passed none. */
-function authorizeOf<C, R extends ExecutorResult>(input: {
-  readonly authorize?: (call: ToolCall, ctx: C, opts: AuthorizeOptions) => Promise<Prepared<R>>;
-}): (call: ToolCall, ctx: C, opts: AuthorizeOptions) => Promise<Prepared<R>> {
-  return input.authorize ?? allowAll;
-}
-
 /**
  * Tell the stream a call is about to start (`tool_phase` `running`) — the
  * call starts only when the consumer pulls again, so every frame of the
@@ -663,7 +664,13 @@ async function* drainUntilDone<E, R>(
   }
 }
 
-/** Run an authorized call of a group and process its result: never rejects. */
+/**
+ * Run an authorized call of a group and process its result: never rejects. A
+ * rejecting `run` (or `span`) is that call's error result, `tool <name>
+ * failed: …` as `runTool` words it, so the group's unawaited `then` can never
+ * leave a slot unsettled (docs/feat/tentacle-devkit.md S3a, R7). Group path
+ * ONLY: a call alone awaits `executeCall` and keeps failing the turn loudly.
+ */
 async function runPrepared<
   M extends KernelMessage,
   E,
@@ -678,7 +685,17 @@ async function runPrepared<
 ): Promise<ToolRun<R>> {
   // First statement, before the await: from here the call may have run.
   started.add(prepared.call.id);
-  const run = await executeCall(input, prepared, ctx);
+  let run: ToolRun<R> & { readonly input: unknown };
+  try {
+    run = await executeCall(input, prepared, ctx);
+  } catch (error) {
+    return {
+      result: {
+        content: `tool ${prepared.call.name} failed: ${String(error)}`,
+        isError: true,
+      } as R,
+    };
+  }
   return finishCall(input, prepared.call, run);
 }
 

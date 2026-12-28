@@ -1,0 +1,6 @@
+{
+  "name": "@tentacle-so/devkit",
+  "version": "0.1.0",
+  "description": "An embeddable TypeScript agent loop: OpenAI-compatible and Anthropic streaming, tool calls, images — tentacle's agent core as a library.",
+  "keywords": ["agent", "llm", "tool-calling", "openai", "anthropic", "streaming", "typescript"]
+}

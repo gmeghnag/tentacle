@@ -34,7 +34,9 @@
       "apps/mobile/native-tests/PushCoreTests/.build",
       "apps/mobile/native-tests/PushCoreTests/Vendor",
       "native/voice-mac/.build",
-      "packages/daemon/test/compat"
+      "packages/daemon/test/compat",
+      "packages/kernel/api",
+      "packages/kernel/.publish"
     ]
   },
   "overrides": [

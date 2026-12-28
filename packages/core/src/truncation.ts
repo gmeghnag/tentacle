@@ -81,7 +81,7 @@ export function emptyTurnNotice(): Notice {
 }
 
 /** Moved to the kernel's round loop (docs/feat/tentacle-devkit.md S2a): one definition, re-exported. */
-export { type CutToolCallInfo, ModelStreamCutError } from "@tentacle/kernel";
+export { type CutToolCallInfo, ModelStreamCutError } from "@tentacle/kernel/internal";
 
 /**
  * Where a context-full turn was stopped (docs/feat/context-exhaustion-s2.md D4/D5):

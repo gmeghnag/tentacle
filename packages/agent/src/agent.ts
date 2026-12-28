@@ -83,7 +83,7 @@ import {
   runLoop,
   runRound,
   timed as timedRun,
-} from "@tentacle/kernel";
+} from "@tentacle/kernel/internal";
 import {
   CONTEXT_RESET_TOOL_NAME,
   SKILL_TOOL_NAME,

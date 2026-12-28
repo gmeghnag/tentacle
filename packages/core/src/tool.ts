@@ -5,7 +5,7 @@
  * with a typed handler. The registry validates arguments against `inputSchema`
  * before `execute` is ever called, so handlers receive already-valid input.
  */
-import type { SpawnKind, ToolConcurrency } from "@tentacle/kernel";
+import type { SpawnKind, ToolConcurrency } from "@tentacle/kernel/internal";
 import type { ArtifactMeta, AttachmentRef } from "@tentacle/protocol";
 import type { z } from "zod";
 import type { ExecutionEnvironment } from "./execution.ts";
@@ -313,4 +313,4 @@ export interface Tool<Input = unknown> {
 
 // The scheduler's tool facts moved to the kernel with `round-plan.ts`
 // (docs/feat/tentacle-devkit.md S2b): one definition, re-exported.
-export type { ResourceKey, SpawnKind, ToolConcurrency } from "@tentacle/kernel";
+export type { ResourceKey, SpawnKind, ToolConcurrency } from "@tentacle/kernel/internal";

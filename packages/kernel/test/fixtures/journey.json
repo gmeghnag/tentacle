@@ -1,0 +1,46 @@
+{
+  "_doc": "The core journey (docs/feat/tentacle-devkit.md «Core user journey»), ONE scenario for the source test (test/journey.test.ts) and the compiled-package CI (consumer/journey.mjs).",
+  "system": "You are the shop's support assistant.",
+  "prompt": "Where is the order on this receipt?",
+  "imageText": "PNG-bytes-of-a-receipt",
+  "imageMimeType": "image/png",
+  "tool": {
+    "name": "get_order",
+    "description": "Look up an order by id",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": ["id"]
+    }
+  },
+  "toolResult": "order 42: shipped on 2026-12-20",
+  "expect": {
+    "toolInput": {
+      "id": "42"
+    },
+    "events": ["tool_start", "tool_result", "text", "text", "turn_end"],
+    "texts": ["Your order ", "has shipped."],
+    "stop": "end_turn"
+  },
+  "apis": {
+    "openai-compatible": {
+      "rounds": [
+        "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_order\",\"arguments\":\"{\\\"id\\\":\\\"42\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Your order \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"has shipped.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+      ],
+      "cancelHeadChunks": 1
+    },
+    "anthropic": {
+      "rounds": [
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"call_1\",\"name\":\"get_order\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"id\\\":\\\"42\\\"}\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"},\"usage\":{\"output_tokens\":5}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":20}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Your order \"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"has shipped.\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+      ],
+      "cancelHeadChunks": 3,
+      "usageEvents": 2
+    }
+  }
+}

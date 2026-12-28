@@ -1,0 +1,14 @@
+{
+  "name": "devkit-consumer",
+  "private": true,
+  "type": "module",
+  "description": "An OUTSIDE consumer of the packed @tentacle-so/devkit tarball (docs/feat/tentacle-devkit.md «Design — S3b» 10). Not a workspace package: CI installs the tarball here.",
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "miniflare": "4.20260730.0",
+    "typescript": "5.7.2"
+  }
+}

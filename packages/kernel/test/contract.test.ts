@@ -16,7 +16,8 @@ import * as coreLeak from "../../core/src/tool-call-leak.ts";
 import * as oldImages from "../../providers/src/images.ts";
 import * as oldOpenAI from "../../providers/src/openai-provider.ts";
 import * as oldSse from "../../providers/src/sse.ts";
-import * as kernel from "../src/index.ts";
+import * as publicApi from "../src/index.ts";
+import * as kernel from "../src/internal.ts";
 
 // ---- type-level: a mismatch fails `bun run typecheck` ----
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
@@ -117,5 +118,116 @@ describe("one definition", () => {
       }
     }
     expect(hits).toEqual([]);
+  });
+});
+
+// ---- S3a hardening (docs/feat/tentacle-devkit.md «Design — S3a» 5, R7) ----
+
+/** Settles `p` or THROWS after `ms` (AGENTS §9: never a bare sleep). */
+async function within<T>(ms: number, p: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`still pending after ${ms} ms`)), ms);
+  });
+  try {
+    return await Promise.race([p, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+describe("executor — a group never hangs (R7)", () => {
+  const calls: kernel.ToolCall[] = [
+    { id: "a", name: "read", arguments: "{}" },
+    { id: "b", name: "read", arguments: "{}" },
+  ];
+  const readTool = { concurrency: () => [{ mode: "read" as const, resource: "x" }] };
+
+  async function group(
+    run: (call: kernel.ToolCall) => Promise<kernel.ExecutorResult>,
+    span?: (
+      phase: string,
+      work: () => Promise<kernel.ToolRun<kernel.ExecutorResult>>,
+    ) => Promise<kernel.ToolRun<kernel.ExecutorResult>>,
+  ): Promise<kernel.KernelMessage[]> {
+    const messages: kernel.KernelMessage[] = [{ role: "assistant", content: "", toolCalls: calls }];
+    const round = kernel.runRound<
+      kernel.KernelMessage,
+      never,
+      kernel.ScheduledTool,
+      undefined,
+      kernel.ExecutorResult
+    >({
+      calls,
+      messages,
+      toolSignal: new AbortController().signal,
+      toolExecution: { mode: "parallel", maxParallel: 2 },
+      tool: () => readTool,
+      context: () => undefined,
+      authorize: kernel.authorizeAll,
+      run: (call) => run(call),
+      ...(span !== undefined ? { span } : {}),
+    });
+    await within(
+      2000,
+      (async () => {
+        for await (const _ of round) {
+          // drain
+        }
+      })(),
+    );
+    return messages.slice(1);
+  }
+
+  test("a rejecting run in a parallel group settles every call as an error result", async () => {
+    const answers = await group((call) =>
+      call.id === "a" ? Promise.reject(new Error("db down")) : Promise.resolve({ content: "ok b" }),
+    );
+    expect(answers).toEqual([
+      { role: "tool", toolCallId: "a", content: "tool read failed: Error: db down", isError: true },
+      { role: "tool", toolCallId: "b", content: "ok b" },
+    ]);
+  });
+
+  test("a rejecting span (tentacle's trace span) in a group settles every call", async () => {
+    const answers = await group(
+      () => Promise.resolve({ content: "ran" }),
+      () => Promise.reject(new Error("span broke")),
+    );
+    expect(answers.map((m) => [m.toolCallId, m.isError, m.content])).toEqual([
+      ["a", true, "tool read failed: Error: span broke"],
+      ["b", true, "tool read failed: Error: span broke"],
+    ]);
+  });
+});
+
+describe("one allow-all, one error class per name", () => {
+  test("grep guard: no `allowAll` export in the kernel (core's PermissionRequester keeps the name)", () => {
+    const src = resolve(import.meta.dir, "../src");
+    const hits: string[] = [];
+    for (const file of readdirSync(src, { recursive: true }) as string[]) {
+      if (
+        file.endsWith(".ts") &&
+        /export\s+(?:async\s+)?(?:function|const)\s+allowAll\b/.test(
+          readFileSync(resolve(src, file), "utf8"),
+        )
+      ) {
+        hits.push(file);
+      }
+    }
+    expect(hits).toEqual([]);
+  });
+
+  test("the façade's error classes are the internal ones (instanceof across both)", () => {
+    for (const name of [
+      "ModelRequestError",
+      "ModelServerError",
+      "ModelConnectionError",
+      "ModelStreamCutError",
+      "ToolCallLeakError",
+      "ImageVerifyUnavailableError",
+    ] as const) {
+      expect(publicApi[name]).toBe(kernel[name]);
+    }
   });
 });

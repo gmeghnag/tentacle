@@ -126,6 +126,11 @@ export interface LoopRoundObserver {
  * hook — so a caller that returns its own promise directly adds no microtask
  * to the turn (tentacle's tests observe that timing). `X` is the caller's
  * recovery outcome, `T` its tool-round outcome, both handed back verbatim.
+ *
+ * Not public API (docs/feat/tentacle-devkit.md decision 4): `sizeRequest` /
+ * `wouldEndContinue` / `onRetry` / `resetsBudget` exist for await parity with
+ * `daemon/test/integration.test.ts:888` and the gated `agent-task-lane` golden
+ * (fixture as recorded at `8604b7492`, restored in S2a round 3).
  */
 export interface LoopHooks<
   M extends KernelMessage,
@@ -590,14 +595,18 @@ export async function* runLoop<
       return;
     }
 
-    if (hooks.runTools) {
-      const outcome = yield* hooks.runTools(toolCalls, iteration);
-      const reset = hooks.resetsBudget
-        ? hooks.resetsBudget(outcome)
-        : (outcome as LoopToolOutcome | undefined)?.resetBudget === true;
-      if (reset) {
-        budgetFrom = iteration + 1;
-      }
+    if (!hooks.runTools) {
+      // Never leave the calls unanswered and go on: with the unlimited default
+      // cap that looped forever (docs/feat/tentacle-devkit.md S3a). The type
+      // stays optional: a loop that offers no tools is a valid devkit loop.
+      throw new Error("runLoop: the model called tools but no runTools hook is set");
+    }
+    const outcome = yield* hooks.runTools(toolCalls, iteration);
+    const reset = hooks.resetsBudget
+      ? hooks.resetsBudget(outcome)
+      : (outcome as LoopToolOutcome | undefined)?.resetBudget === true;
+    if (reset) {
+      budgetFrom = iteration + 1;
     }
   }
 
