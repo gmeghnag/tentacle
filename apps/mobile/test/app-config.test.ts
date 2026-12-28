@@ -359,8 +359,8 @@ describe("export compliance (fix/ios-export-compliance-key)", () => {
 });
 
 describe("store build config (fix/store-build-config)", () => {
-  test("the marketing version is stated: exactly 1.0.0", () => {
-    expect(appJson.expo.version).toBe("1.0.0");
+  test("the marketing version is stated: exactly 1.0.1", () => {
+    expect(appJson.expo.version).toBe("1.0.1");
   });
 
   test("the expo-notifications plugin requests the production aps-environment", () => {

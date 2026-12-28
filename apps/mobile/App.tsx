@@ -494,7 +494,7 @@ const LOG_DRAIN_MS = 2000;
  * app, and the plan forbids adding one for a header line, so the constants come
  * from `app.json` (`version`) and the Expo config baked at build time.
  */
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.0.1";
 const APP_BUILD = "1";
 /** `Platform.constants.Model` is the iOS machine id (`iPhone17,1`), not a name. */
 const DEVICE_MODEL = String((Platform.constants as { Model?: string }).Model ?? Platform.OS);
