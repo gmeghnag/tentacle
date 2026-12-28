@@ -8,6 +8,8 @@
     ".": "./src/index.ts",
     "./zod": "./src/zod.ts",
     "./internal": "./src/internal.ts",
+    "./internal/compact": "./src/compact.ts",
+    "./internal/context-budget": "./src/context-budget.ts",
     "./internal/dsml": "./src/dsml.ts",
     "./internal/providers/anthropic": "./src/providers/anthropic.ts",
     "./internal/providers/anthropic-cache": "./src/providers/anthropic-cache.ts",
@@ -21,6 +23,7 @@
     "./internal/providers/sse": "./src/providers/sse.ts",
     "./internal/providers/tool-call-stream": "./src/providers/tool-call-stream.ts",
     "./internal/round-plan": "./src/round-plan.ts",
+    "./internal/token-counter": "./src/token-counter.ts",
     "./internal/tool-call-leak": "./src/tool-call-leak.ts"
   },
   "peerDependencies": {
