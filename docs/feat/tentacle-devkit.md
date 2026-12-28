@@ -3804,3 +3804,36 @@ Timeouts / contended / infra: 0 of 44 in both. Flips (n=2): go-ledgerd, git-mult
 - The bench gate is now falsifiable (zero `auto_compact` events → fail). Holds.
 
 **How the planner behaved:** every finding was accepted, the corrected premises carry their citations, and nothing was over-claimed this round.
+
+## Execution — S3c
+
+**Commits, in plan order:**
+
+1. `8c2cd9587` — S3c-1 step 1: the compaction golden (`packages/agent/test/compact-golden.test.ts` + `fixtures/compact-golden/*.json`, re-record with `COMPACT_GOLDEN_WRITE=1`), recorded on the UNCHANGED code before anything moved. Four scenarios: a bounded run (W=32768) whose first call ends `length` and splits (6 requests); an unbounded run with a carried skill (round-2 nit 2: the unbounded call and the kept skill are recorded too); `prepareCompaction` with no window; `prepareCompaction` with window 16384 (a tail). Non-vacuous on the unchanged code: one character of `COMPACT_SYSTEM` changed → 4/4 red; `KEEP_RECENT_DIVISOR` 8→7 → bounded-split and prepare-bounded red.
+2. `10517a38f` — S3c-1: `context-budget.ts` `git mv`'d into the kernel; `token-counter.ts` (core's counter + `context.ts` + `IMAGE_TOKEN_ESTIMATE`) and `compact.ts` (rolling summariser, chunk plan, tail, usage sum) new in the kernel, exposed only through `./internal/*`; core keeps one-line re-export shims; `packages/agent/src/compact.ts` keeps tentacle's prompts and texts verbatim (`TENTACLE_WORDS`) and wraps the kernel (`summarizeRolling` strips `usage`, `recentTailStart` passes `isSummary`). The golden stays green unchanged; `git diff main -- packages/{agent,core,daemon,cli}/test` shows only the added golden files. New `packages/kernel/test/compact.test.ts` (5 tests: caller prompts reach the requests; overhead from `words.prompts` = 2000−4; caller texts; usage summed including the over-full attempt and `cachedPromptTokens`; an attempt refused before sending adds nothing).
+3. `8d02152d3` — S3c-2: `compact: "auto"` and `contextWindow` on both factories; `devkit/context.ts` (`contextHooks`: anchored preflight, one-step compaction ladder, final-round `ContextWindowFullError`, output clamp); the Anthropic window probe, opt-in (`probeWindow`, set only by `createAnthropic`; known-window table fallback; never rejects); the `compaction` event (its usage folded into the run usage); `ContextWindowFullError {stage, used, window, usage}` (round-2 nit 3: `usage` is in the type line and in `api/devkit.api.d.ts`); journey + consumer scenario compaction leg on both APIs; README «Long conversations»; package CHANGELOG; the `changelog.d/tentacle-devkit.added.md` fragment reworded (user-visible: a new public option).
+
+**Red first (S3c-2 tests run on base `10517a38f`, context imports stubbed):** `devkit-compact.test.ts` tests 1, 12, 2, 3, 4b, 5, 6, 8a, 8b, 9, 11 and the clamp test red; test 4 never terminates on base (unbounded tool rounds — killed), so the file was run per test with `-t`. `anthropic-window.test.ts`: the "no property without opt-in" test is a guard and passes on base by design; the probe tests are red.
+
+**Test 12 arithmetic (round-2 nit 1 — red against the REAL unanchored estimate):** W=16000, margin ceil(16000/50)=320, so `full` above 16000−320−4096 = 11,584. Round 1 unanchored estimate = 6,088. Round 2 without the anchor = 6,301 → `warn`, the request would be sent (the bug); round 2 anchored = measured 11,500 + 213 for the messages after it = 11,713 → `full`, compaction runs first. Removing the anchor turns tests 1 and 12 red.
+
+**Mutations on the new code:** committing the compacted history before the summary's await → tests 1 and 6 red; dropping the head's system messages → test 1 red; no anchor → 1 and 12 red; probe always on → the agent test (`anthropic-window-agent.test.ts`: tentacle's `Agent` keeps its configured window and makes no `/models` fetch) and 2 provider tests red; kernel `compact.test.ts`: overhead read from a constant → red, the over-full attempt's usage not passed → red.
+
+**Byte identity of the off path:** `devkit-compact-off.test.ts` compares every fetch of a run with neither option against fixtures recorded on `10517a38f` (S3c-1, before any S3c-2 code; temporary worktree since removed), both APIs. Green.
+
+**Gates:** S3c-1 `bun run check` exit 0 — 31,047 pass, 29 skip (opt-in baseline), 0 fail. S3c-2 `bun run check` exit 0 — 31,070 pass, 29 skip, 0 fail; Biome clean. Consumer scenario against the source (`.tentacle/tmp/s3c/scenario-src.ts`): SCENARIO OK on both APIs. Local consumer typecheck: the S3c lines type-check; the only error is the pre-existing zod-4 line (zod 3 in the workspace) — the real check is the CI packed-consumer job.
+
+**Drift from Implementation:**
+
+- The core tests for the moved modules (`context-budget`, `token-counter`, `count-bounded`) were NOT moved to the kernel: they use core-only helpers, and leaving them byte-unchanged and green over the shims is the stronger identity signal.
+- The red proof of the new kernel `compact.test.ts` is by mutation, not by running on old code (the module did not exist there).
+- Test 4b was redesigned: a 40,000-char summary over a long history made the rolling summariser throw `noFit` (the briefing is fed into the next chunk) instead of reaching the second fill. Now a small history refused by the server, a huge summary, and the retry is `full` → `ContextWindowFullError("preflight")`, rounds 1, summaries 1.
+- Test 3 was vacuous at first (green on base via the loop's plain truncation re-ask); it now asserts one compaction event, one summary call and the retry starting with `DEVKIT_SUMMARY_HEAD` — red on base.
+- No `protocol.d/` note: no wire change.
+
+**Unverified (one line each):**
+
+- Anthropic thinking blocks in the kept tail: no live access; the tail is kept verbatim. Verify with one live Anthropic call whose compacted history keeps a tool round's thinking block in the tail.
+- Harness bench (forced 32k window, ≥1 `auto_compact` event per arm): the orchestrator's, required before merge — not run.
+
+*— claude-opus-5-5, 2026-12-28*
