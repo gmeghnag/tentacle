@@ -107,13 +107,8 @@ export function checkAttachmentRefs(refs: readonly AttachmentRef[]): void {
   }
 }
 
-/**
- * What one image costs the context window, per ref, when counted heuristically:
- * about a 1568-px image, rounded UP so a budget never underestimates
- * (`token-counter.ts`'s contract). The real provider counts its own way
- * (`countTokens`); this is the fallback.
- */
-export const IMAGE_TOKEN_ESTIMATE = 1600;
+// Moved into the kernel with the token counter (docs/feat/tentacle-devkit.md S3c-1).
+export { IMAGE_TOKEN_ESTIMATE } from "@tentacle/kernel/internal/token-counter";
 
 const FILE_EXT: Readonly<Record<string, string>> = {
   "image/png": "png",

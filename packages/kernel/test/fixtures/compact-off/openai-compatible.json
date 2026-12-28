@@ -1,0 +1,131 @@
+{
+  "log": [
+    {
+      "method": "POST",
+      "url": "http://m/v1/chat/completions",
+      "body": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "system",
+            "content": "SYS"
+          },
+          {
+            "role": "user",
+            "content": "Where is order 42?"
+          }
+        ],
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_order",
+              "description": "Look up an order by id",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": ["id"]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "url": "http://m/v1/chat/completions",
+      "body": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "system",
+            "content": "SYS"
+          },
+          {
+            "role": "user",
+            "content": "Where is order 42?"
+          },
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                  "name": "get_order",
+                  "arguments": "{\"id\":\"42\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "content": "order 42: shipped on 2026-12-20",
+            "tool_call_id": "call_1"
+          }
+        ],
+        "stream": true,
+        "stream_options": {
+          "include_usage": true
+        },
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "get_order",
+              "description": "Look up an order by id",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": ["id"]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "Where is order 42?"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_1",
+          "name": "get_order",
+          "arguments": "{\"id\":\"42\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_1",
+      "content": "order 42: shipped on 2026-12-20"
+    },
+    {
+      "role": "assistant",
+      "content": "Your order has shipped."
+    }
+  ],
+  "usage": {
+    "promptTokens": 0,
+    "completionTokens": 0
+  }
+}

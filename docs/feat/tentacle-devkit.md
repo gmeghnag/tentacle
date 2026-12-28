@@ -756,6 +756,34 @@ Merge order S0 → S1 → S2a → S2b → S3 → S4. Each slice is merged on its
   Bun and one edge runtime. Changelog fragment `changelog.d/tentacle-devkit.added.md`.
 - Decisions 2–4 decided (owner 2026-12-26/27). Planned in «### Implementation — S3» (split S3a / S3b).
 
+#### S3c — compaction in the devkit (owner 2026-12-27)
+
+`Size: L, split S3c-1 / S3c-2 · Blast: load-bearing (S3c-1 moves tentacle's compaction core) · Suited: strong model, mandatory fresh-context Review, harness bench before merge`
+
+- `runAgent({ compact: "auto" })` and `contextWindow?: number` on both
+  factories, over tentacle's own compaction moved into the kernel. Planned in
+  «### Implementation — S3c».
+
+#### S3d — OpenAI Responses provider (queued after S3c; owner 2026-12-27 «Si»)
+
+`Size: M · Blast: cross-module (a new ReasoningBody variant) · Suited: strong model, standard Review` — stub, not planned yet.
+
+- `createOpenAIResponses({ model, apiKey, baseURL?, … })` over `POST /responses`
+  (streamed), so OpenAI's reasoning models give reasoning back. Their
+  encrypted reasoning items (`include: ["reasoning.encrypted_content"]`,
+  `store: false`) are kept on the assistant message as the opaque public
+  `Reasoning` and re-sent, unchanged and only to this provider, across tool
+  rounds and turns — the rule `reasoning` already follows (`kernel/src/model.ts:60-69`,
+  `ReasoningRecord.source`).
+- Needs a new `ReasoningBody` variant (`kernel/src/model.ts`). That type is
+  also in tentacle's session log and its token counter
+  (`core/src/token-counter.ts` `countReasoning`), so the plan must cover the
+  counter (count no ciphertext as prompt text, like Anthropic's signature),
+  the log's unknown-variant rule (AGENTS §7 on-disk records) and the public
+  `Reasoning` round-trip through `JSON.stringify`.
+- **Not decided:** the `endTurn` tool option (`{ content, endTurn: true }`,
+  FAQ 27/12). It is NOT part of S3d unless the owner decides it.
+
 #### S4 — the first outside consumer
 
 `Size: M · Blast: contained (outside this repo) · Suited: any model; live use recorded`
@@ -1826,6 +1854,477 @@ JS only (measured by the reviewer; TS 5.7, `node16` + `bundler`,
 
 **Sizes unchanged:** S3a `M · load-bearing`, S3b `M · cross-module`. R1 adds
 a leaf move inside the kernel, with the same tests and the same goldens.
+
+### Implementation — S3c
+
+*— claude-opus-5-5, 2026-12-28*
+
+> **Amended by «#### S3c plan revision 1» (end of this section). Where the two differ, the revision wins.**
+
+Plan for slice S3c (owner 2026-12-27): auto-compaction in the devkit, over
+tentacle's OWN compaction moved into the kernel. Checked against the source
+at `4db697e07` (S3 merged). **Not approved yet**, and no code has been written.
+
+| Sub-slice | What | Size · Blast · Suited |
+|---|---|---|
+| **S3c-1** | Move tentacle's compaction core (window budget, stop classifier, token counter, bounded count, rolling summariser, tail choice) from `core`/`agent` into `kernel/internal`. `core` re-exports it, and `agent` imports the moved summariser with ITS prompts. Byte-identical for tentacle. | `M · load-bearing` (the code tentacle compacts with) · strong model, **mandatory fresh-context Review**, **harness bench vs `main` before merge** |
+| **S3c-2** | The façade: `compact: "auto"`, `contextWindow` on both factories, the Anthropic window probe (devkit only), a `compaction` event, `ContextWindowFullError`, the devkit's context hooks over `runLoop`. | `M · cross-module` (public API + kernel hooks; tentacle's path unchanged) · strong model, mandatory fresh-context Review (it adds loop hooks to the public path), **harness bench** (owner rule: core-loop change) |
+
+S3c-2 needs S3c-1. Neither publishes anything.
+
+#### Load-bearing assumption
+
+**The kernel loop already has every seam that compaction needs, and tentacle
+already drives compaction through them.** So the devkit only adds hooks and
+does not change `loop.ts`. `runLoop`'s `LoopHooks` has `planRequest` /
+`sizeRequest` (`kernel/src/loop.ts:168-174`, called at `:346-366` and, for the
+final round, at `:649`), `isContextRefused` (`:184`, used at `:429`),
+`isLengthContextFull` (`:186`, used at `:467`), `onContextFull` (`:189-192`,
+the three stages at `:354`, `:430` and `:472`) and `onRetry` (`:194`).
+Tentacle's agent fills exactly these at `agent/src/agent.ts:2115-2155`
+(`onContextFull`), `:2253-2290` (plan/size), `:2349-2367` (refused/length)
+and `:2369-2380` (`onRetry`). The devkit's `runAgent` passes only `runTools`
+today (`kernel/src/devkit/run.ts:77-85`). With no `onContextFull`, a context
+exit is `noRecovery` → `fail` (`loop.ts:245-251`). **Proof before any code:**
+a kernel test drives `runLoop` with stub `planRequest`/`sizeRequest` returning
+`full: true` once and an `onContextFull` that rewrites `messages` and returns
+`retry`. It asserts that the round is re-sent with the rewritten history and
+that `budgetFrom` moved (`loop.ts:359`). If this needs a `loop.ts` edit, STOP
+and re-plan: then S3c changes the loop itself, not only its callers.
+
+#### Preconditions (verified today)
+
+- **What moves, and that it is already kernel-clean.**
+  - `core/src/context-budget.ts` (287 lines): `planContextBudget` `:60`,
+    `effectiveWindow` `:111` (min of configured and server, `:111-116`),
+    `classifyStop` `:151`, `isContextFull` `:285`, `CONTEXT_MARGIN_DIVISOR`
+    `:21`, `CONTEXT_FLOOR_TOKENS` `:24`. It imports only `ModelStopReason` and
+    `Usage` (`:18`), both kernel types. It matches a provider error
+    STRUCTURALLY (`:5-7`), so it already works on the kernel's
+    `ModelRequestError`.
+  - `core/src/token-counter.ts` (`HeuristicTokenCounter` `:26`). It reads
+    only `KernelMessage` fields: `content`, `attachments`, `toolCalls` and
+    `reasoning` (`:50-75`, against `kernel/src/model.ts:49-62`). It needs
+    `IMAGE_TOKEN_ESTIMATE` (`core/src/attachments.ts:116`), which moves with
+    it. `TokenCounter` (`core/src/context.ts:56`) and `countTokensBounded`
+    (`:20`, with `COUNT_TOKENS_CAP_MS` `:11`) move too. Their signatures
+    narrow from `ChatMessage` to `KernelMessage`. `ChatMessage extends
+    KernelMessage` (`core/src/model.ts:41`), so every tentacle caller still
+    type-checks.
+  - The summariser in `agent/src/compact.ts`: `collectSummary` `:106`, the
+    cut/empty checks `:131-160`, `summarizeRolling` `:216`,
+    `planSummaryBudget` `:273`, `runSummaryChunk` `:337`, the split
+    (`splitChunk`, `halveChunk`), `planSummaryChunks` and `splitLine`
+    (`:664-721`), `recentTailStart` `:607`. Their only tentacle-specific
+    inputs are (a) the prompts (`COMPACT_SYSTEM` `:31`, the instructions
+    `:38-50`, which speak of a «coding-assistant»), (b) `compactionOf`
+    (`core/src/compaction-view.ts:25`, which reads tentacle's `compacted` field,
+    `core/src/model.ts:113`) inside `recentTailStart`, and (c) the carried
+    skills (`keep`). (a) and (b) become parameters; (c) stays a parameter
+    (`keep: []` in the devkit). `renderMessage` (`:73-87`) uses only kernel
+    fields and `attachmentLabel`, which is already in the kernel
+    (`core/src/attachments.ts:1`).
+  - What does NOT move: `compactedHistory` (`:726`, skills + running-work
+    notes), `carryOverSkills` / `skillsNote` / `stillRunningNote`, the
+    recovery ladder (`agent.ts:1626` `recoverContext`, prune first, then
+    compact), `prepareCompaction` (`:1514`), `ContextFullError`
+    (`core/src/truncation.ts:177`, with its TUI notice wording) and the
+    persistence events (`context_reset`, `turn_notice`). Tentacle keeps all of
+    them. The devkit gets its own small history rebuild and ladder (below).
+- **`core` already re-exports the kernel** (`core/src/model.ts:14,38-39`,
+  `core/src/history-validity.ts:24-26`, `core/src/attachments.ts:20`), and
+  `core/src/index.ts:48-50` re-exports the three moved modules. So
+  `export * from "@tentacle/kernel/internal/…"` shims keep every
+  `@tentacle/core` import working unchanged. This is the S1 pattern.
+- **The window probe exists for OpenAI-compatible servers**:
+  `OpenAIProvider.serverContextWindow` (`kernel/src/providers/openai.ts:282`)
+  reads llama.cpp `/props`, then `/models` `max_model_len` (vLLM, our
+  engine), then Ollama `/api/ps`. It is memoised, bounded and never rejects.
+  `RetryingModelProvider` forwards it (`retry.ts:151`), and so does the
+  devkit's `withSampling` (`devkit/sampling.ts:79-81`). **There is no
+  Anthropic probe**: `AnthropicProvider` has none (grep). The Anthropic Models
+  API (`GET /v1/models/{id}`) returns `max_input_tokens`, the context window
+  (Anthropic API reference, checked 2026-12-28; current models 1M, Haiku 4.5
+  200K).
+- **Tentacle's window rules** (`agent.ts:2528` `planRequest`, `:2625`
+  `budgetWindow`): the window is the configured one, or the server's when it
+  is smaller (`effectiveWindow`). A `full` estimate is re-checked ONCE with the
+  provider's exact count (`countTokensBounded`) before the round is refused.
+  `max_tokens` is clamped to the room only when the provider's output cap is
+  known (`:2267-2290`). One ladder per turn (`:1654-1664`).
+- **`runAgent`'s history is the loop's array** (`devkit/run.ts:63-70`).
+  `result.messages` is `messages.slice(fromOption)` (`:121-126`), where
+  `fromOption` is 1 when the `system` option is set. So a compaction that
+  rewrites `messages` in place must keep the `system`-option message at
+  index 0, or `fromOption` slices the wrong head.
+
+#### Design — S3c-1 (the move; byte-identical for tentacle)
+
+1. New `kernel/src/context-budget.ts`, `kernel/src/token-counter.ts` (with
+   `TokenCounter`, `countTokensBounded`, `IMAGE_TOKEN_ESTIMATE`) and
+   `kernel/src/compact.ts`, each the core/agent module moved VERBATIM. The
+   only changes are the narrowed message type and two new parameters on the
+   summariser:
+   `prompts: { system, instruction, first, next(briefing) }` and, on
+   `recentTailStart`, `isSummary(m) => boolean` (default: never). Export them
+   from `./internal`, each under its own `./internal/…` subpath (the S3
+   pattern; the public `.d.ts` closure test proves none leaks).
+2. `core` keeps three one-line shim modules (`export * from
+   "@tentacle/kernel/internal/…"`). `agent/src/compact.ts` keeps its prompt
+   strings and `compactedHistory`, imports the moved summariser, and passes
+   `prompts` = its current strings and `isSummary` = `compactionOf(m) !==
+   null`. Every exported name stays where callers find it today.
+3. `collectSummary` also returns the summed `usage` of its calls (additive:
+   `SummaryRun.usage?`). Tentacle ignores it, as it does today.
+
+No behaviour change: same prompts, same chunking, same requests. The goldens
+and the agent tests are the gate (AGENTS §9 «unchanged tests»).
+
+#### Design — S3c-2 (the façade)
+
+**Public API (additive at `0.x`):**
+
+```ts
+createOpenAICompatible({ …, contextWindow?: number })
+createAnthropic({ …, contextWindow?: number })
+runAgent({ …, compact?: "auto" })            // absent: no compaction (today)
+type AgentEvent = … | { type: "compaction"; before: number; after: number; usage: Usage }
+class ContextWindowFullError extends Error { stage: "preflight" | "refused" | "length"; used?: number; window?: number }
+```
+
+1. **`contextWindow`** must be a positive integer, or the factory throws
+   `DevkitUsageError`. **The window a run uses** = `min(contextWindow,
+   probed)` when both are known (`effectiveWindow`), else the one that is
+   known. So declaring a LOWER window than the server's compacts earlier:
+   the owner's «compact before the real max». A larger declared window never
+   overrides a smaller server window (tentacle's Q3 rule).
+2. **The probe.** OpenAI-compatible: the existing `serverContextWindow`.
+   Anthropic: a NEW `serverContextWindow` on `AnthropicProvider`, `GET
+   {baseURL}/models/{model}` → `max_input_tokens`, memoised, bounded like the
+   OpenAI one, never rejects. It falls back to a small table of known windows
+   (exact model ids from the Models API, dated in a comment) and then to
+   `undefined`. The probe is **opt-in by a provider config flag
+   (`probeWindow: true`) set only by `createAnthropic`**. Without the flag,
+   tentacle's Anthropic provider would start reporting a server window, and
+   `budgetWindow` (`agent.ts:2625-2635`) would then move a session on the
+   implicit 128k default to 1M. That would change tentacle's behaviour, so
+   the flag keeps tentacle's Anthropic path byte-identical. *Owner check:*
+   the owner said «Anthropic known windows». The plan uses the live Models
+   API first and the table only as a fallback, because a table goes stale.
+3. **When the window machinery is on:** only with `compact: "auto"` or a
+   declared `contextWindow`. With neither, `runAgent` is byte-identical to
+   S3: no probe, no sizing, no clamp. This is pinned by a test that compares
+   request bodies. With `contextWindow` and no `compact`, a round that cannot
+   fit is not sent, and the run throws `ContextWindowFullError("preflight")`,
+   a clean error instead of the server's 400. A server refusal or a `length`
+   stop at a full window throws `ContextWindowFullError` too.
+4. **The devkit's context hooks** (new `kernel/src/devkit/context.ts`, pure
+   apart from the provider calls). `planRequest` estimates the request with
+   `HeuristicTokenCounter` and, when the estimate is `full`, re-checks once
+   with `countTokensBounded` (tentacle's rule). `sizeRequest` clamps
+   `maxTokens` to the room when the model's output cap is known. On
+   Anthropic it always is (`anthropic.ts:169`). On OpenAI-compatible
+   servers it is known only with `maxTokens`. It returns `full`.
+   `isContextRefused` = `classifyStop({error}) === "server_refused_context"`.
+   `isLengthContextFull` = tentacle's expression (`agent.ts:2354-2366`).
+   `onContextFull` is a one-step ladder: compact once per run, then fail.
+5. **The compaction** (`compact: "auto"`). The tail is chosen with
+   `recentTailStart` (window/8), with `isSummary` = the devkit's own summary
+   head. The head is summarised with `summarizeRolling` (bounded by the
+   window and the model's output cap), using the devkit's NEUTRAL prompts.
+   The decision made in this plan: tentacle's «coding-assistant» wording does
+   not fit a general library. The text is in the module, and the owner can
+   veto it at plan review. The new history is: the `system`-option message
+   (index 0, by identity) + every other `role: "system"` message of the head
+   in order (never summarised away, which differs from tentacle's
+   `compactedHistory`) + ONE `user` message `"<head>\n\n<summary>"` + the
+   verbatim tail. A `length` exit that leaves the history ending on an
+   assistant message appends the loop's re-ask note (tentacle's
+   `agent.ts:1720-1735`). The commit rewrites `messages` in place in ONE
+   synchronous stretch (no `await` between `length = 0` and the push), then
+   yields `{ type: "compaction", before, after, usage }` and returns `retry`.
+   `before` is the estimate or the measured size that triggered it. `after`
+   is the new history's estimate.
+6. **Usage.** The summary calls cost tokens. They are added to `result.usage`
+   (spend) and carried on the `compaction` event, and they are NOT emitted as
+   `usage` events. FAQ 3 tells callers to read context fill from the last
+   `usage` event, and a summary call's prompt is not the conversation's.
+7. **`result.messages` after a compaction is the compacted conversation.**
+   The caller persists it, and the next turn continues from it. Images in the
+   summarised part are gone (named only: `renderMessage`), and so is the
+   head's `reasoning`. Both are documented in the README.
+8. **Failure → `ContextWindowFullError`.** This covers a second fill in the
+   same run, a summary that is cut, empty or too big (`CompactError` from the
+   summariser, its message carried as `cause`), and a window too small to
+   compact (`planSummaryBudget`'s `TOO_SMALL`). The history is left untouched
+   (nothing was committed). A cancel during the summary → `cancelled`, with
+   the history untouched.
+9. **`compact: "auto"` with no window known** (none declared, the probe found
+   none) → `DevkitUsageError` at the first round, before anything is sent
+   («compact: "auto" needs a context window: set contextWindow, or use a
+   server that reports one»). An unbounded single summary call cannot fit a
+   full window, so it is refused loudly and never attempted.
+
+#### Files (dependency order)
+
+S3c-1:
+1. `kernel/src/context-budget.ts`, `kernel/src/token-counter.ts`,
+   `kernel/src/compact.ts` (moved). `kernel/src/internal.ts` and
+   `kernel/package.json` `exports` (the `./internal/…` subpaths).
+2. `core/src/context-budget.ts`, `core/src/token-counter.ts`,
+   `core/src/context.ts` → re-export shims (`core/src/attachments.ts`
+   re-exports `IMAGE_TOKEN_ESTIMATE`).
+3. `agent/src/compact.ts` (imports the moved summariser and passes its
+   prompts and `isSummary`).
+4. Moved unit tests follow their module
+   (`git mv core/test/context-budget.test.ts` … into `kernel/test/`).
+   Nothing else under `packages/{agent,core,daemon,cli}/test` changes.
+
+S3c-2:
+5. `kernel/src/providers/anthropic.ts` (`probeWindow` + `serverContextWindow`
+   + the known-window table).
+6. `kernel/src/devkit/types.ts` (`contextWindow`, `compact`, the event,
+   `RunOptions`), `types.test-d.ts`, `kernel/src/devkit/errors.ts`
+   (`ContextWindowFullError`; re-exported from `src/index.ts`).
+7. `kernel/src/devkit/model.ts` (validate and carry `contextWindow`;
+   `probeWindow: true` for Anthropic), `kernel/src/devkit/registry.ts` (the
+   model's declared window next to its provider).
+8. `kernel/src/devkit/context.ts` (new: the hooks, the ladder, the rebuild,
+   the neutral prompts), `kernel/src/devkit/run.ts` (passes them; `usage`
+   sum; the `compaction` event).
+9. `kernel/api/devkit.api.d.ts` (snapshot), `kernel/README.md` («Long
+   conversations»), `kernel/CHANGELOG.md`, the consumer typecheck
+   (`kernel/consumer/typecheck.ts`).
+
+#### Failure modes (and how each converges)
+
+| Case | Converges to |
+|---|---|
+| The summariser's moved copy drifts from tentacle's (S3c-1) | Impossible by construction (one copy). The goldens + `agent/test/compact*.test.ts` unchanged prove it. |
+| Tentacle's Anthropic sessions start probing | No: `probeWindow` is set only by `createAnthropic`. Test: a default `AnthropicProvider` has no `serverContextWindow`. |
+| Probe slow, offline, 404 (a proxy `baseURL` with no `/models`) | Bounded and never rejects → the table → `undefined`. With `compact: "auto"` and no declared window → the `DevkitUsageError` of design 9; with a declared window, that one is used. |
+| Estimate says full but it fits | One exact count (`countTokensBounded`) before refusing, as in tentacle. With no `countTokens`, the conservative estimate wins: compaction runs a little early, and nothing is lost. |
+| Second fill in one run | `ContextWindowFullError`, carrying the first compaction's figures. Never a second summary (tentacle's one-ladder rule). |
+| Summary cut, empty, or the window too small | `ContextWindowFullError` with the summariser's reason as `cause`, the history untouched. |
+| Cancel or `break` during the summary | `stop: "cancelled"`, the history untouched (the commit is after every await). |
+| `fromOption` slices a compacted history wrongly | The `system`-option message is kept at index 0 by identity. Test: `result.messages` never contains it. |
+| A caller's own `role: "system"` messages | Kept verbatim at the head, never summarised away. |
+| **Anthropic thinking blocks in the kept tail** (current Claude models check that replayed thinking blocks belong to the conversation that produced them, and a rewritten prefix can fail that check with a 400) | **Unverified: the first step of S3c-2's Execution is one live Anthropic call** (a compacted history whose tail carries a tool round's thinking block). If it 400s, the rebuild drops `reasoning` from the tail's assistant messages. That is a documented loss, and the tail is short. If the same check bites tentacle's own compaction, that is a separate `fix/` task, not S3c. |
+| A summary call's usage is read as the context fill | It is not a `usage` event (design 6). |
+| An OpenAI-compatible server with no output cap configured | No clamp (`maxOutputTokens` unknown), as in tentacle. `length` is then classified by measured usage only (`clamped: false`, `agent.ts:2358-2364`). |
+| An existing S3 caller (no `compact`, no `contextWindow`) | Byte-identical requests (test, design 3). |
+
+#### Tests (red first, on the assertion)
+
+- **S3c-1:** the full gate, with the moved tests green in `kernel/test`;
+  `git diff main -- packages/{agent,core,daemon,cli}/test` shows only the
+  moves (renames); the goldens byte-identical. A kernel test runs
+  `summarizeRolling` with custom `prompts` and asserts the request carries
+  them. It is red before the parameter exists.
+- **S3c-2** (`kernel/test/devkit-compact.test.ts`, fake `fetch` serving SSE,
+  the `devkit-run.test.ts` pattern):
+  1. Declared window 8k, a long history → the first request is NOT sent. A
+     summary request is made, then the round is re-sent with `[system?,
+     summary, tail]`. The events include `compaction` before `turn_end`, and
+     `result.messages` starts with the summary. Red on S3 (the run sends the
+     oversized request).
+  2. A server 400 «context length exceeded» → a compaction and a retry.
+     Without `compact`, `ContextWindowFullError("refused")`.
+  3. A `length` stop at a full window → a compaction and the re-ask note.
+  4. A second fill → `ContextWindowFullError`, with ONE summary request.
+  5. An empty summary → `ContextWindowFullError`, the history unchanged.
+  6. A cancel during the summary → `cancelled`, the history unchanged.
+  7. No `compact` and no `contextWindow` → the request bodies equal S3's (a
+     golden of the bodies).
+  8. `contextWindow: 0`, `-1`, `1.5` or `NaN` → `DevkitUsageError` from the
+     factory. `compact: "auto"` with no window → `DevkitUsageError` before
+     any request.
+  9. A lower declared window than the probed one wins. A higher one does not.
+  10. Anthropic: the `/models/{id}` probe is read (`max_input_tokens`); a 404
+      → the table; the tentacle-default provider never probes.
+  11. The summary usage is in `result.usage` and not in a `usage` event.
+  - Mutation: commit before the summary's await → test 6 red. Drop the
+    `system` keep → the `fromOption` test red.
+- The journey (`kernel/test/journey.test.ts`) gains one compaction leg per
+  API. The consumer CI (Node/Bun/workerd) runs it on the packed tarball.
+
+#### Merge gate
+
+Full `bun run check` + `bun run protocol:bump` (no notes expected: S3c adds
+nothing to the wire) + **harness bench vs `main`** for S3c-1 (it moves the
+code tentacle compacts with) and again for S3c-2 (owner rule: core-loop
+change). The private `harness-compare` is used, referenced by name only, and
+it must include a task that crosses a compaction. The result goes into
+Execution.
+
+#### Owner questions (none blocks S3c-1)
+
+1. Is the neutral devkit summary prompt acceptable instead of tentacle's
+   «coding-assistant» one (design 5)?
+2. Anthropic window: the live Models API first, the table only as a fallback
+   (design 2). Is that OK?
+3. Should `compact` later take options (for example a «keep-recent» share or
+   a custom prompt)? Not in S3c: `"auto"` only.
+
+#### S3c plan revision 1
+
+*— claude-opus-5-5, 2026-12-28 (answers «## Plan review — S3c»; every finding accepted, none rebutted; checked at `7ba4cb1eb`)*
+
+**Citation fixes:** `runAgent` passes only `runTools` at `kernel/src/devkit/run.ts:84`; the `fromOption` slice is `:120` (`:68` sets it).
+
+**R1 (finding 1): the preflight is anchored on measured usage, and it counts the tools.**
+- *Premise corrected.* Tentacle's estimate is `estimateUsed`
+  (`agent/src/context-awareness.ts:148-162`, called at `agent.ts:2550`). With a
+  valid anchor it is the provider's measured `promptTokens` of the last request
+  plus a heuristic for the messages after it. With no anchor it is the whole
+  history plus `JSON.stringify(tools)`. The anchor is set from the measured
+  `done` (`anchorContext`, `agent.ts:2469-2477`, fed by the loop's
+  `onUsage(usage, round, sent)`, `kernel/src/loop.ts:180`), and it is valid
+  only while `history[len - 1]` is the same object. Design 4's «tentacle's
+  rule» was wrong: a bare `HeuristicTokenCounter` under-counts code and ignores
+  the tool schemas, so with a declared-lower window the run would silently go
+  past it.
+- *What moves:* `estimateUsed` does NOT move. It renders every message through
+  `renderForModel` (`context-awareness.ts:62`), which adds tentacle's context
+  lines and date stamps, and the devkit sends none of them. The devkit gets a
+  kernel TWIN, `estimatePrompt(history, tools, anchor, counter)` in
+  `kernel/src/devkit/context.ts`. It is the same algorithm over the messages
+  exactly as the devkit sends them: the anchor by identity
+  (`history[anchor.len - 1] === anchor.ref`), else everything plus
+  `counter.countText(JSON.stringify(tools))`. The anchor comes from `onUsage`
+  (only when `promptTokens > 0`, as in `anchorContext`) and is dropped at every
+  compaction commit (as `agent.ts:1744` does).
+- *Conservative where unanchored:* the devkit's counter uses `charsPerToken: 3`
+  (the summariser's own planning ratio, `compact.ts:275`), not the default 4.
+  A `full` estimate is still re-checked once with `countTokensBounded`, which
+  is exact on Anthropic (`count_tokens`) and on servers with a tokenize
+  endpoint (`openai.ts:382`).
+- *New test 12 (red with the bare heuristic):* a declared window of 8k. Round
+  1's fake reports a measured `usage.promptTokens` of 7 900 for a history the
+  4-chars heuristic puts at about 5 000, and round 1 calls a tool. The test
+  asserts that a summary request goes out BEFORE round 2's request. With the
+  bare heuristic, round 2 is sent oversized (red).
+
+**R2 (finding 2): exactly what moves next to the summariser.**
+- (a) `CompactError` moves into `kernel/src/compact.ts`. `agent/src/compact.ts`
+  **re-exports the kernel class** (`export { CompactError } from
+  "@tentacle/kernel/internal/compact"`), so there is ONE class:
+  `toBeInstanceOf(CompactError)` in `agent/test/compact.test.ts:96,117,141,153,194`
+  and `compact-bounded.test.ts`, and every `instanceof` catch, hold unchanged.
+- (b) `summarizeText` stays in `agent` (its only user is
+  `cli/src/wiring.ts:1107`, a tentacle tool-output feature). The kernel exports
+  the three helpers it shares, `collectSummary`, `cutReason` and `cutCause`,
+  from `./internal/compact`, and `agent`'s `summarizeText` imports them. Its
+  prompt (`SUMMARIZE_TEXT_SYSTEM`) stays in `agent`.
+- (c) The user-facing texts become a parameter next to the prompts:
+  `messages: { empty, cut(reason), noFit, tooSmall(window) }`. Tentacle passes
+  today's strings verbatim («retry /compact» included, `compact.ts:58-67,142-144`).
+  The devkit passes neutral ones («the summary was cut at the output limit»,
+  etc.). `ContextWindowFullError`'s `cause` is the `CompactError` with the
+  devkit's wording, and never TUI wording.
+
+**R3 (finding 3): the usage sum, on the right functions.**
+- *Premise corrected:* `collectSummary` already returns `usage`
+  (`compact.ts:106-129`). It is dropped by `runSummaryChunk` (`:337-389`), by
+  `splitChunk` (`:393-412`) and by the unbounded path (`:233`).
+- *Change:* `runSummaryChunk` / `splitChunk` return `{ text, calls, usage }`,
+  where `usage` is the sum of EVERY `collectSummary` outcome. That includes an
+  attempt classified `context_full` from its usage (`:376-384`): it was sent
+  and it was billed. An attempt refused by the pre-send estimate
+  (`promptTokens > fitBound`, `:357-359`) sends nothing and adds nothing, even
+  though `splitChunk` counts it in `calls` (`:409`). A server refusal thrown
+  mid-stream reports no usage and adds nothing (honest: none was reported).
+  `SummaryRun.usage` is additive, and tentacle ignores it.
+- *Test 11 extended:* a bounded run that splits once after a measured
+  `context_full`. Assert `compaction.usage` = the sum of the three sent calls'
+  usage, the over-full attempt included.
+
+**R4 (finding 4): a real byte-identity gate.**
+- *Premise corrected:* there is no compaction golden. `agent/test/loop-golden.test.ts`
+  covers loop rounds, not summariser requests.
+- *New first step of S3c-1, on `main`, before any move:*
+  `agent/test/compact-golden.test.ts`. It runs `Agent.prepareCompaction` with
+  a bounded window small enough to plan ≥ 2 chunks, with a fake provider that
+  answers the first chunk's call with a `length` stop at a full window, so the
+  run splits once. It records every summariser request IN ORDER (`messages`,
+  `maxTokens`, `tools`) and the returned history. The recording is committed as
+  a fixture. *Non-vacuity:* mutate one character of `COMPACT_SYSTEM` → red;
+  mutate `KEEP_RECENT_DIVISOR` → red. Both are recorded in Execution. The move
+  must leave it green unchanged.
+- *The overhead follows the prompts:* `planSummaryBudget` (`compact.ts:273-300`)
+  counts the system prompt and the instruction in its overhead (`:279-285`).
+  It reads them from the SAME `prompts` parameter, so the devkit plans its
+  chunks against its own prompts. *Test:* a kernel test with a long custom
+  system prompt gets a smaller `chunkTokens` than with the default (red if the
+  overhead keeps reading the constant).
+- *The bench must cross a compaction:* the private bench's task set is not in
+  this repo, so no task can be cited by name. The gate is stated as a
+  checkable condition instead. Each arm runs one task under a forced small
+  window (tentacle's `contextBudget.window` set to 32k), and the report counts
+  the `context_reset` events with `cause: "auto_compact"` per arm. The gate
+  fails if either arm has none. The orchestrator names the task in Execution.
+  The bench proves no regression in pass rate, rounds and tokens; byte-identity
+  is proved by the golden above, not by the bench.
+
+**R5 (finding 5): the probe opt-in, tested where it can fail.**
+- `serverContextWindow` is assigned **per instance** in the
+  `AnthropicProvider` constructor, only when `probeWindow: true`, and never
+  declared on the prototype. *Test (provider level):* `new AnthropicProvider({…})`
+  without the flag → `"serverContextWindow" in provider === false`.
+- `RetryingModelProvider` always defines the method (`retry.ts:151`), so the
+  wrapper cannot be the assertion point. *Test (tentacle level):* an `Agent`
+  built on `RetryingModelProvider(new AnthropicProvider({…}))` makes no
+  `/models` fetch, and its `serverWindow()` resolves `undefined`: through
+  `contextUsage(...)`, `window.server` absent. Red if the method is moved to
+  the prototype.
+- *Table limits, stated:* the fallback table is keyed by exact Anthropic model
+  ids. A dated alias, or a Bedrock/Vertex-style `baseURL` with prefixed ids
+  (`anthropic.…`), misses it → `undefined` → design 9's error, unless
+  `contextWindow` is declared. This is documented in the README.
+
+**R6 (finding 6): design 9 is an asynchronous rejection.**
+- The probe is async, so «`compact: "auto"` with no window known» is found at
+  the first round's `planRequest`, after `runAgent` returned. `run.result`
+  REJECTS with `DevkitUsageError`, and the iterator throws it. It is NOT the
+  synchronous throw of `run.ts:44` (which stays for checks that need no I/O:
+  `contextWindow` not a positive integer is still thrown by the factory). The
+  summary/model requests sent before the rejection: **zero**; only the probe's
+  GETs.
+- *Test 8 split:* (8a) the factory throws synchronously on a bad
+  `contextWindow`. (8b) `compact: "auto"`, a fake with no window anywhere →
+  `run.result` rejects `DevkitUsageError`, and the fake saw no
+  `/chat/completions` or `/messages` POST (only probe GETs).
+- *Test 7 strengthened:* with neither option, the fake's fetch log equals
+  S3's exactly: bodies AND the count and URLs of every fetch (no probe GET).
+  Separately, with `contextWindow` set, the OpenAI probe's GETs (`/props`,
+  `/models`, `/api/ps`, `openai.ts:282`) are expected and listed, and they are
+  not a failure.
+
+**R7 (finding 7, nits).**
+- (a) The devkit's summary head is a marker no user writes naturally:
+  `"[devkit: summary of the earlier conversation]"`. `isSummary` matches it
+  only on a `user` message at the head position (after the leading `system`
+  messages). A caller message that starts with it is misread only there, and
+  the README says so.
+- (b) The rebuild can leave two `user` messages in a row (summary + a tail
+  that starts on `user`). Tentacle produces the same shape. Tests 1 and 3
+  assert the request body for BOTH mappers (OpenAI: two `user` entries;
+  Anthropic: the mapper's own same-role merging), and an Anthropic 400 on that
+  shape would be red.
+- (c) New test 4b: a summary that fits but leaves the retry still `full` →
+  ONE summary request, then `ContextWindowFullError("preflight")`. The
+  `compaction` event (with its `usage`) is yielded before the failure, and
+  since `result` rejects, the run's usage so far is also carried on the error
+  (`ContextWindowFullError.usage`).
+
+**Files, as amended:** S3c-1 starts with `agent/test/compact-golden.test.ts`
+(+ fixture) on `main`'s code. `kernel/src/compact.ts` also carries
+`CompactError`, `collectSummary`, `cutReason`, `cutCause` and the `messages`
+parameter. `agent/src/compact.ts` re-exports `CompactError` and keeps
+`summarizeText`. S3c-2's `kernel/src/devkit/context.ts` adds `estimatePrompt`
+and the anchor.
+
+**Sizes unchanged:** S3c-1 `M · load-bearing`, S3c-2 `M · cross-module`.
 
 ## Execution — S0
 
@@ -3231,3 +3730,158 @@ Owner rule 13/12: a core-loop change needs a general harness bench vs main befor
 Timeouts / contended / infra: 0 of 44 in both. Flips (n=2): go-ledgerd, git-multibranch, ts-billing A 1/2, B 2/2; cancel-async-tasks and polyglot-c-py 0/2 in both. Reference range of identical configurations: 34–41 (13–14/12), 38/39 (S2a), 39/38 (S2b).
 
 **Verdict: NEUTRAL** (both arms inside the observed noise band) → merge.
+
+## Plan review — S3c
+
+*— claude-opus-5-5, 2026-12-28 (fresh context; SAME model as the planner, so shared blind spots are possible; the plan only, no code exists)*
+
+**VERDICT: REQUEST-CHANGES**. The load-bearing assumption holds: the loop already has every hook compaction needs. The move itself is sound. But the devkit's preflight is not «tentacle's rule», as the plan says it is. Two premises are wrong. And the «byte-identical» gate has no test that pins the summariser's requests.
+
+**Premise table** (checked at `056b64801`)
+
+| Claim | Result |
+|---|---|
+| `LoopHooks` `planRequest`/`sizeRequest` `loop.ts:168-174`, used at `:346-366` and `:649`; `isContextRefused` `:184`/`:429`; `isLengthContextFull` `:186`/`:467`; `onContextFull` `:189`; `onRetry` `:194`; `noRecovery` `:245-251`; `budgetFrom` `:359` | TRUE |
+| A retry rebuilds the round from the SAME `messages` array that `run.ts:64` and `kernelToolRound` hold (`loop.ts:260,288-289`), so an in-place rewrite is seen | TRUE |
+| `runAgent` passes only `runTools`; `fromOption` slice `run.ts:68,120` | TRUE (`:84`, `:120`; the plan says `:77-85`, `:121-126`, a few lines off) |
+| `context-budget.ts` imports only kernel types; `effectiveWindow` = min `:111-116`; `index.ts:48-50` | TRUE |
+| `token-counter.ts` reads only `KernelMessage` fields; `IMAGE_TOKEN_ESTIMATE` `attachments.ts:116`; `TokenCounter`/`countTokensBounded` `context.ts:56/:20` | TRUE |
+| Summariser sites in `agent/src/compact.ts` (`:31-50`, `:73`, `:106`, `:216`, `:273`, `:337`, `:607`, `:664-721`, `:726`) | TRUE |
+| `RetryingModelProvider` forwards `serverContextWindow` (`retry.ts:151`); so does `withSampling` (`sampling.ts:79-81`); `AnthropicProvider` has no probe | TRUE |
+| Tentacle's plan/size/refused/length/onRetry at `agent.ts:2253-2290`, `:2349-2367`, `:2369-2380`; `budgetWindow` `:2625` | TRUE |
+| Design 3: «`collectSummary` also returns the usage» | **FALSE**: it already returns `usage` (`compact.ts:106-129`). The usage is dropped by `runSummaryChunk` (`:337-389`) and by the unbounded path (`:233`) (finding 3) |
+| Design 4 / Preconditions: the devkit's `planRequest` = «tentacle's rule» | **FALSE**: tentacle estimates with `estimateUsed` (`agent.ts:2550`, `agent/src/context-awareness.ts:148`). That is the measured prompt of the last round (the anchor, `agent.ts:2469-2477`) plus a heuristic only for the messages after it, plus the tool definitions. The plan uses a bare `HeuristicTokenCounter` (finding 1) |
+| «the goldens» prove the summariser unchanged | **No such golden**: `agent/test/loop-golden.test.ts` does not cover compaction requests (finding 4) |
+
+**Findings**
+
+1. **(blocking) Preflight without an anchor.** The owner's case is a window declared LOWER than the real one. There the server never refuses and never stops at `length`, so the preflight estimate is the ONLY trigger. A plain 4 chars/token heuristic under-counts code (about 3 chars/token) by about 25 %. It does not count the tool schemas either. So the run silently goes past the declared window. That turns «compact before the real max» into «compact somewhere after it», and nothing fails loudly. Fix: anchor on measured usage through the loop's `onUsage(usage, round, sent)` (`loop.ts:180`), as `anchorContext` does. Count the tools (`JSON.stringify(tools)`, as `estimateUsed` does). Then either move `estimateUsed` (it needs `renderForModel`, which is agent code: decide what moves) or write a kernel twin of it. Add a test: a declared window, a heuristic that under-counts, and a measured `usage` from the previous round → a compaction before the next send. It must be red with the bare heuristic.
+2. **(blocking) What moves next to the summariser is not specified.** (a) `CompactError` must move and `agent` must RE-EXPORT the kernel class. A second class would break `toBeInstanceOf(CompactError)` (`agent/test/compact.test.ts:96,117,141,153,194`) and every `instanceof` catch. (b) `summarizeText` (used by `cli/src/wiring.ts:1107`) shares `collectSummary`, `cutReason` and `cutCause`. Say whether it moves, or which helpers `internal` exports. (c) The error texts say «retry /compact» (`compact.ts:58,142-144`). That is TUI wording, and the devkit would carry it as `cause`. Make the messages a parameter next to `prompts`, or state that the devkit wraps them.
+3. **Usage accounting.** Design 3 sits on the wrong function (premise above). The sum must include the attempt that did not fit: `splitChunk` counts it as a call (`:409`), and a `context_full` classified from usage (`:376-384`) has already spent tokens. Test 11 should cover a split run, not only a single call.
+4. **(blocking) The byte-identical gate is vacuous as written.** Before the move, add on `main` a golden of EVERY summariser request in a bounded multi-chunk run that also splits once: `messages`, `maxTokens`, and the order of the calls. Show it red when one prompt character is mutated. Also note that `planSummaryBudget`'s overhead counts the prompts (`:279-285`): the `prompts` parameter must feed it too, or the devkit plans its chunks against the wrong overhead. The harness bench cannot prove byte-identity. The plan should also NAME the bench task that crosses a compaction, or the bench gate checks nothing.
+5. **The probe opt-in test.** «A default `AnthropicProvider` has no `serverContextWindow`» holds only if the method is set per instance, not on the prototype. Even then, `RetryingModelProvider` always defines it (`retry.ts:151`). So assert at the provider level, AND assert that tentacle's `budgetWindow` input stays `undefined` through the retry wrapper. The fallback table is keyed by exact ids, so it misses aliases and Bedrock/Vertex-style `baseURL`s. Say so (→ `undefined` → design 9).
+6. **Design 9 is asynchronous.** The probe is async, so «compact: "auto" with no window» rejects `run.result` at the first round. It is not the synchronous misuse throw (`run.ts:44`). Write it that way, and test the rejection plus «zero requests sent» (the probe's GETs aside). With `contextWindow` set, the OpenAI probe adds GETs (`/props`, `/models`, `/api/ps`). The S3 byte-identical test covers only «neither option», and it should count fetches as well as compare bodies.
+7. **Nits.** (a) A summary detected by its content prefix misreads a caller's user message that starts with the same head. Document it, or use a less natural head. (b) The rebuild can put two `user` messages in a row (summary + a tail that starts on `user`). That is the same shape tentacle produces, but check it against both mappers in tests 1 and 3. (c) A summary that fits the summariser yet leaves the retry still `full` should be its own case in test 4. It converges through the second fill → `ContextWindowFullError`, after paying for the summary.
+
+**Attacks tried**
+- In-place rewrite vs the loop's array and the executor's reference: holds.
+- Tool-call pairs split by the tail: `recentTailStart` keeps a start valid only while `unmatched` is empty (`:635-655`): holds.
+- Cancel during the summary: the commit comes after every await: holds as designed.
+- Tentacle's Anthropic path: preserved only via the flag. Finding 5 tightens the test.
+- Declared-lower window: **broken** (finding 1).
+- Usage sum: premise wrong (finding 3).
+- «Goldens»: none exists (finding 4).
+
+**What holds:** sub-slicing S3c-1 → S3c-2 with no `loop.ts` change; the shim pattern; the one-ladder rule; keeping `system` at index 0 by identity; the live thinking-block check as the first step; and the honest owner questions.
+
+**How the planner behaved:** precise citations, with only small line drift. It did overclaim twice: «tentacle's rule» for the estimate, and «the goldens» for byte-identity. Those two claims carry the plan's correctness, which is why the verdict is REQUEST-CHANGES.
+
+## Plan review — S3c, round 2
+
+*— claude-opus-5-5, 2026-12-28 (fresh context; SAME model as the planner; plan only, no code)*
+
+**VERDICT: APPROVE.** Each round-1 finding is answered. The new citations check out against the code. What is left is a set of test-precision nits that Execution can fold in.
+
+| Finding | Revision | Verified |
+|---|---|---|
+| 1 Anchor | R1: kernel twin `estimatePrompt`, with the anchor taken by identity from `onUsage`, the tools counted, a 3-chars counter, and the anchor dropped at commit | TRUE: `renderForModel` `context-awareness.ts:62` is tentacle-only, so a twin rather than a move is right; `anchors.delete` `agent.ts:1744`; `charsPerToken: 3` `compact.ts:275`; tokenize count `openai.ts:378-386` |
+| 2 Move list | R2: one `CompactError` (re-exported); `summarizeText` stays and imports `collectSummary`/`cutReason`/`cutCause`; the texts become a `messages` parameter | TRUE; no other `CompactError` user outside agent (grep) |
+| 3 Usage | R3: summed in `runSummaryChunk`/`splitChunk`; nothing added for a pre-send refusal or a thrown refusal | TRUE (`compact.ts:357-359`, `:376-384`) |
+| 4 Golden | R4: `compact-golden.test.ts` on `main` first, with mutation non-vacuity; the overhead reads `prompts`; the bench gate becomes a checkable `auto_compact` count | TRUE: `prepareCompaction` `agent.ts:1514-1545` is the right entry |
+| 5 Probe | R5: assigned per instance; asserted at the provider AND through `Agent.contextUsage` | TRUE (`serverWindow` is private, `agent.ts:2507`, so going through `contextUsage` is right) |
+| 6 Async | R6: `run.result` rejects; split 8a/8b; test 7 compares the fetch log | consistent with `run.ts:44` |
+| 7 Nits | R7 a–c | OK |
+
+**Nits for Execution (not blocking):**
+1. Test 12's numbers must be red against the devkit's REAL unanchored estimate: 3 chars/token plus the tool JSON, not «the 4-chars heuristic». Pick a history where that estimate is under `full` and the anchored 7 900 is over it. Check it against `planContextBudget`'s margin and reserve for 8k, and record the arithmetic in Execution.
+2. The golden covers only the bounded path. Add one recording of the unbounded call (`prepareCompaction` with no window, `compact.ts:226-233`) and one with a carried skill (`renderMessage`'s `kept` line, `:74`). Both are cheap and both sit on the moved code.
+3. `ContextWindowFullError.usage` (R7c) is a new public field. Add it to the design's type line and to the `.d.ts` snapshot.
+
+**Attacks tried:**
+- The twin vs the original on the devkit's messages: same algorithm, and `renderForModel` is a no-op there (no `contextUsage`/`media`/`dateStamp`). Holds.
+- A per-instance probe vs the retry wrapper: the wrapper's method returns `inner?.()` → `undefined`. Holds.
+- Usage on a mid-stream throw: nothing is reported, and nothing is invented. Holds.
+- The bench gate is now falsifiable (zero `auto_compact` events → fail). Holds.
+
+**How the planner behaved:** every finding was accepted, the corrected premises carry their citations, and nothing was over-claimed this round.
+
+## Execution — S3c
+
+**Commits, in plan order:**
+
+1. `8c2cd9587` — S3c-1 step 1: the compaction golden (`packages/agent/test/compact-golden.test.ts` + `fixtures/compact-golden/*.json`, re-record with `COMPACT_GOLDEN_WRITE=1`), recorded on the UNCHANGED code before anything moved. Four scenarios: a bounded run (W=32768) whose first call ends `length` and splits (6 requests); an unbounded run with a carried skill (round-2 nit 2: the unbounded call and the kept skill are recorded too); `prepareCompaction` with no window; `prepareCompaction` with window 16384 (a tail). Non-vacuous on the unchanged code: one character of `COMPACT_SYSTEM` changed → 4/4 red; `KEEP_RECENT_DIVISOR` 8→7 → bounded-split and prepare-bounded red.
+2. `10517a38f` — S3c-1: `context-budget.ts` `git mv`'d into the kernel; `token-counter.ts` (core's counter + `context.ts` + `IMAGE_TOKEN_ESTIMATE`) and `compact.ts` (rolling summariser, chunk plan, tail, usage sum) new in the kernel, exposed only through `./internal/*`; core keeps one-line re-export shims; `packages/agent/src/compact.ts` keeps tentacle's prompts and texts verbatim (`TENTACLE_WORDS`) and wraps the kernel (`summarizeRolling` strips `usage`, `recentTailStart` passes `isSummary`). The golden stays green unchanged; `git diff main -- packages/{agent,core,daemon,cli}/test` shows only the added golden files. New `packages/kernel/test/compact.test.ts` (5 tests: caller prompts reach the requests; overhead from `words.prompts` = 2000−4; caller texts; usage summed including the over-full attempt and `cachedPromptTokens`; an attempt refused before sending adds nothing).
+3. `8d02152d3` — S3c-2: `compact: "auto"` and `contextWindow` on both factories; `devkit/context.ts` (`contextHooks`: anchored preflight, one-step compaction ladder, final-round `ContextWindowFullError`, output clamp); the Anthropic window probe, opt-in (`probeWindow`, set only by `createAnthropic`; known-window table fallback; never rejects); the `compaction` event (its usage folded into the run usage); `ContextWindowFullError {stage, used, window, usage}` (round-2 nit 3: `usage` is in the type line and in `api/devkit.api.d.ts`); journey + consumer scenario compaction leg on both APIs; README «Long conversations»; package CHANGELOG; the `changelog.d/tentacle-devkit.added.md` fragment reworded (user-visible: a new public option).
+
+**Red first (S3c-2 tests run on base `10517a38f`, context imports stubbed):** `devkit-compact.test.ts` tests 1, 12, 2, 3, 4b, 5, 6, 8a, 8b, 9, 11 and the clamp test red; test 4 never terminates on base (unbounded tool rounds — killed), so the file was run per test with `-t`. `anthropic-window.test.ts`: the "no property without opt-in" test is a guard and passes on base by design; the probe tests are red.
+
+**Test 12 arithmetic (round-2 nit 1 — red against the REAL unanchored estimate):** W=16000, margin ceil(16000/50)=320, so `full` above 16000−320−4096 = 11,584. Round 1 unanchored estimate = 6,088. Round 2 without the anchor = 6,301 → `warn`, the request would be sent (the bug); round 2 anchored = measured 11,500 + 213 for the messages after it = 11,713 → `full`, compaction runs first. Removing the anchor turns tests 1 and 12 red.
+
+**Mutations on the new code:** committing the compacted history before the summary's await → tests 1 and 6 red; dropping the head's system messages → test 1 red; no anchor → 1 and 12 red; probe always on → the agent test (`anthropic-window-agent.test.ts`: tentacle's `Agent` keeps its configured window and makes no `/models` fetch) and 2 provider tests red; kernel `compact.test.ts`: overhead read from a constant → red, the over-full attempt's usage not passed → red.
+
+**Byte identity of the off path:** `devkit-compact-off.test.ts` compares every fetch of a run with neither option against fixtures recorded on `10517a38f` (S3c-1, before any S3c-2 code; temporary worktree since removed), both APIs. Green.
+
+**Gates:** S3c-1 `bun run check` exit 0 — 31,047 pass, 29 skip (opt-in baseline), 0 fail. S3c-2 `bun run check` exit 0 — 31,070 pass, 29 skip, 0 fail; Biome clean. Consumer scenario against the source (`.tentacle/tmp/s3c/scenario-src.ts`): SCENARIO OK on both APIs. Local consumer typecheck: the S3c lines type-check; the only error is the pre-existing zod-4 line (zod 3 in the workspace) — the real check is the CI packed-consumer job.
+
+**Drift from Implementation:**
+
+- The core tests for the moved modules (`context-budget`, `token-counter`, `count-bounded`) were NOT moved to the kernel: they use core-only helpers, and leaving them byte-unchanged and green over the shims is the stronger identity signal.
+- The red proof of the new kernel `compact.test.ts` is by mutation, not by running on old code (the module did not exist there).
+- Test 4b was redesigned: a 40,000-char summary over a long history made the rolling summariser throw `noFit` (the briefing is fed into the next chunk) instead of reaching the second fill. Now a small history refused by the server, a huge summary, and the retry is `full` → `ContextWindowFullError("preflight")`, rounds 1, summaries 1.
+- Test 3 was vacuous at first (green on base via the loop's plain truncation re-ask); it now asserts one compaction event, one summary call and the retry starting with `DEVKIT_SUMMARY_HEAD` — red on base.
+- No `protocol.d/` note: no wire change.
+
+**Unverified (one line each):**
+
+- Anthropic thinking blocks in the kept tail: no live access; the tail is kept verbatim. Verify with one live Anthropic call whose compacted history keeps a tool round's thinking block in the tail.
+- Harness bench (forced 32k window, ≥1 `auto_compact` event per arm): the orchestrator's, required before merge — not run.
+
+*— claude-opus-5-5, 2026-12-28*
+
+## Review — S3c
+
+*— claude-opus-5-5, 2026-12-28 (fresh context; SAME model as the executor and the plan reviewers: shared blind spots possible). Reviewed at `7b245bfe7`.*
+
+**VERDICT: APPROVE.** Nothing blocks. The nits below can go into a follow-up. The harness bench (≥ 1 `auto_compact` per arm) is still the orchestrator's merge gate.
+
+**Gate (re-run):** `bun run check` exit 0. 31,070 pass, 29 skip (opt-in baseline), 0 fail, across 2,190 files. Typecheck and Biome are clean.
+
+**Premise table**
+
+| Claim | Result |
+|---|---|
+| Tentacle's compaction is byte-identical (golden recorded on the code before the move) | TRUE. Mutations of the MOVED kernel code: `KEEP_RECENT_DIVISOR` 8→7 → golden 2/4 red; the `kept` skill line text → 3/4 red; `renderMessage`'s role casing → 4/4 red. `MAX_CHUNK_SPLITS` 3→2 leaves the golden green, but `compact-bounded.test.ts` goes red («fails after 3 halvings»). Every mutation was reverted and the tree is clean. |
+| One `CompactError` | TRUE. Agent's === kernel's === the `@tentacle/kernel/internal/compact` export (scratch script). It is not on the public façade. A devkit caller sees it only as `ContextWindowFullError.cause`. |
+| Anchored preflight with a declared window lower than the real one | TRUE. End-to-end trace (`.tentacle/tmp/s3c-review/trace.ts`): declared 16k, server `/props` 131,072 that never refuses, a real tokenizer denser than the devkit's (2.5 chars/token), 5 KB tool results. Compaction runs BEFORE the round measured at 12,519, which is past the `full` line of 11,584. With `onUsage` muted, that round is sent (and test 12 goes red). No round goes over the declared window. |
+| `contextWindow` on both factories, probe failure, unknown models | TRUE. 8a covers both factories. Scratch trace on `createAnthropic`: a hanging `/models` → bounded at about 1,505 ms → the table (`claude-haiku-4-5`) or `undefined`. A 404 with an unknown or gateway id → `DevkitUsageError` and no POST. The same id with a declared window → the declared window is used. Tentacle's provider never probes (tests at the provider level and through `Agent`). |
+| Tool-call pairs are never split | TRUE. The devkit uses the shared `recentTailStart`, and its start is always after the leading `system` messages, so the `system` option stays at index 0. Mutation (drop `unmatched.size === 0`) → `recentTailStart` «a pair whose call no longer fits…» red. |
+| Public API | Additive only: `contextWindow` ×2, `compact?: "auto"`, the `compaction` event, `ContextWindowFullError` (runtime export + `.d.ts` snapshot). The new `./internal/*` subpaths stay out of the public closure (api-report green). |
+
+**Findings (nits, non-blocking)**
+1. No devkit-level test asserts that a compacted request carries no dangling `tool` result. Pairing is pinned only by the shared `recentTailStart` unit test. Add a tail that starts inside a tool round to `devkit-compact.test.ts`.
+2. `ContextWindowFullError.usage` is a mutable public field (`errors.ts`, snapshot). It is set after the fact by `run.ts`. Consider `readonly` plus an internal setter before 1.0.
+3. The probe's timeout path (a hanging `/models`) has no test in the suite. It works in my trace.
+4. Test 9 (min(declared, server)) runs on OpenAI only. The Anthropic min path is exercised only through the shared `windowOf`.
+5. `ANTHROPIC_KNOWN_WINDOWS` values are not checked against a source in this review. A stale entry that OVERSTATES a window delays the preflight. It still converges: refusal → compaction → split → `noFit` → `ContextWindowFullError`.
+
+**Attacks tried:** a summary refused by the server (the table overstated the window) → split → `CompactError` → `ContextWindowFullError`, holds. Final round full → swallowed as `capped`, the same as tentacle, holds. Anthropic `promptTokens` as the anchor includes cache read/creation (`anthropic.ts:433-436`), holds. A second fill → `ContextWindowFullError` with `usage`, holds (trace). The mutations above all bit.
+
+**Unverified:** live Anthropic thinking blocks in the kept tail; the harness bench.
+
+**Executor:** honest and precise. The drift is declared (test 3 was vacuous and was fixed, 4b was redesigned), the red-first evidence is recorded, and nothing is over-claimed.
+
+## Execution — S3c merge gate (harness bench)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-28*
+
+Run 28/12 on the home server's Qwen4, same mechanism and sampling as the S3 gate; A = main-4db697e0 (merge-base), B = devkit-s3c-a2e182d6; images sha-checked 22/22 per arm before and after; 0 timeouts / contended / infra.
+
+1. **Full suite, default window** (22 tasks × 2 per arm, interleaved): A 41/44, B 39/44 (reference band 34–41) → NEUTRAL. No task crossed an automatic compaction (largest prompt 108k vs a 115k window): this run proves only «no regression when compaction does not fire».
+2. **Compaction run, `contextBudget.window` forced to 32k** (the five tasks with the largest prompts — llm-inference-batching-scheduler, custom-memory-heap-crash, cobol-modernization, go-ledgerd, db-wal-recovery — × 2 per arm): pass 7/10 both. B: 4 `auto_compact` events, all succeeded. A: 0 events — 3 attempts, each ended `length` at the summariser's 4096-token cap (twice the model spent the whole cap reasoning, content empty), then «context window is full».
+3. **Decision check:** the summariser requests of A and B are byte-identical apart from the summarised conversation (same system prompt, instruction, serialisation, `max_tokens` 4096, sampling; no stop / thinking fields) on all 7 attempts. Rerun of the 3 tasks where A failed (2 more reps per arm, 32k): 11/11 pass (one A rep lost to a driver interruption, not counted); one compaction per arm, both succeeded.
+
+Combined: A 1 event (+3 cut-off attempts), B 6 events. The cut-offs are the model's output length, not S3c (identical requests; A succeeds on rerun).
+
+**Verdict: NEUTRAL; the gate condition (each arm crosses a compaction) holds on the combined runs** → merge.
+
+**Found, not S3c (pre-existing on main):** with a 32k window, Qwen4 often spends the summariser's whole 4096-token cap reasoning, so automatic compaction fails and the run ends «context window is full». A separate `fix/` task (retry, a higher cap or reasoning off for the summariser).

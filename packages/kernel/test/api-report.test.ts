@@ -13,6 +13,7 @@ import { SNAPSHOT, apiReport } from "../../../scripts/devkit-api.ts";
 import * as facade from "../src/index.ts";
 
 const RUNTIME_EXPORTS = [
+  "ContextWindowFullError",
   "DevkitUsageError",
   "ImageVerifyUnavailableError",
   "ModelConnectionError",

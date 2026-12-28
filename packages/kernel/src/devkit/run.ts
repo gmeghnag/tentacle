@@ -20,7 +20,8 @@ import {
 import { runLoop } from "../loop.ts";
 import type { KernelMessage, ToolCall as KernelToolCall } from "../model.ts";
 import { type KernelToolResult, toolDefinition } from "../tool.ts";
-import { DevkitUsageError } from "./errors.ts";
+import { type CompactionEvent, contextHooks } from "./context.ts";
+import { ContextWindowFullError, DevkitUsageError } from "./errors.ts";
 import { InlineImages } from "./images.ts";
 import { toKernelMessage, toPublicMessage } from "./messages.ts";
 import { kernelToolOf, modelOf } from "./registry.ts";
@@ -42,7 +43,8 @@ const DENIED_NOTE = "The user denied this tool call.";
 /** Run one agent turn: model rounds until the model stops calling tools, the round cap, or a cancel. */
 export function runAgent(options: RunOptions): AgentRun {
   // Misuse is refused HERE, synchronously, before anything is sent.
-  const { provider: base, kind } = modelOf(options.model);
+  const { provider: base, kind, window: declared } = modelOf(options.model);
+  const compact = compactOf(options);
   // The run's sampling wins over the model's (each request carries it); a
   // field the model's API does not accept is refused here, before anything is sent.
   const provider = withSampling(base, samplingOf(options, kind, "runAgent"));
@@ -59,6 +61,7 @@ export function runAgent(options: RunOptions): AgentRun {
     caller?.addEventListener("abort", onAbort, { once: true });
   }
 
+  let usage: Usage = { promptTokens: 0, completionTokens: 0 };
   const drive = async (): Promise<void> => {
     const images = new InlineImages();
     const messages: KernelMessage[] = [];
@@ -70,20 +73,39 @@ export function runAgent(options: RunOptions): AgentRun {
       messages.push(await toKernelMessage(message, images));
     }
     let stop: StopReason = "end_turn";
-    let usage: Usage = { promptTokens: 0, completionTokens: 0 };
     const signal = controller.signal;
     const authorize =
       options.approve === undefined ? authorizeAll : approveAuthorizer(options.approve);
-    for await (const event of runLoop<KernelMessage, ExecutorEvent<KernelToolResult>>({
+    const definitions = tools.map(toolDefinition);
+    // The window hooks only when asked for (`compact`, or a declared window):
+    // otherwise none are passed and the requests are S3's, byte for byte.
+    const context =
+      compact || declared !== undefined
+        ? contextHooks({ provider, messages, tools: definitions, declared, compact, signal })
+        : {};
+    for await (const event of runLoop<
+      KernelMessage,
+      ExecutorEvent<KernelToolResult> | CompactionEvent
+    >({
       model: provider,
       messages,
       signal,
       ...(options.maxRounds !== undefined ? { maxRounds: options.maxRounds } : {}),
-      tools: tools.map(toolDefinition),
+      tools: definitions,
       attachments: images,
-      hooks: { runTools: kernelToolRound(tools, messages, signal, authorize) },
+      hooks: { ...context, runTools: kernelToolRound(tools, messages, signal, authorize) },
     })) {
       switch (event.type) {
+        case "compaction":
+          // The summary's tokens are spent: in `result.usage`, never a `usage` event.
+          usage = addUsage(usage, event.usage);
+          queue.push({
+            type: "compaction",
+            before: event.before,
+            after: event.after,
+            usage: publicUsage(event.usage),
+          });
+          break;
         case "text":
         case "reasoning":
           queue.push({ type: event.type, delta: event.delta });
@@ -125,6 +147,10 @@ export function runAgent(options: RunOptions): AgentRun {
   };
   void drive()
     .catch((error: unknown) => {
+      if (error instanceof ContextWindowFullError) {
+        // The run's tokens so far, a compaction's summary included (R7c).
+        error.usage = usage;
+      }
       settled.reject(error);
       queue.fail(error);
     })
@@ -149,6 +175,18 @@ export function runAgent(options: RunOptions): AgentRun {
       };
     },
   };
+}
+
+/** `compact`, checked: `"auto"`, or absent. */
+function compactOf(options: RunOptions): boolean {
+  const compact: unknown = options.compact;
+  if (compact === undefined) {
+    return false;
+  }
+  if (compact !== "auto") {
+    throw new DevkitUsageError('runAgent: compact must be "auto" (or absent)');
+  }
+  return true;
 }
 
 /** `approve` as the executor's authorizer: true runs, false / `{ deny }` answers an error, a throw fails the run. */

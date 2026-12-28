@@ -1,0 +1,146 @@
+{
+  "log": [
+    {
+      "method": "POST",
+      "url": "http://m/v1/messages",
+      "body": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": "Where is order 42?"
+          }
+        ],
+        "max_tokens": 64000,
+        "stream": true,
+        "system": [
+          {
+            "type": "text",
+            "text": "SYS",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "tools": [
+          {
+            "name": "get_order",
+            "description": "Look up an order by id",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": ["id"]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "url": "http://m/v1/messages",
+      "body": {
+        "model": "m",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "Where is order 42?",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "tool_use",
+                "id": "call_1",
+                "name": "get_order",
+                "input": {
+                  "id": "42"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "call_1",
+                "content": "order 42: shipped on 2026-12-20",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          }
+        ],
+        "max_tokens": 64000,
+        "stream": true,
+        "system": [
+          {
+            "type": "text",
+            "text": "SYS",
+            "cache_control": {
+              "type": "ephemeral"
+            }
+          }
+        ],
+        "tools": [
+          {
+            "name": "get_order",
+            "description": "Look up an order by id",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                }
+              },
+              "required": ["id"]
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "messages": [
+    {
+      "role": "user",
+      "content": "Where is order 42?"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_1",
+          "name": "get_order",
+          "arguments": "{\"id\":\"42\"}"
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_1",
+      "content": "order 42: shipped on 2026-12-20"
+    },
+    {
+      "role": "assistant",
+      "content": "Your order has shipped."
+    }
+  ],
+  "usage": {
+    "promptTokens": 30,
+    "completionTokens": 9
+  }
+}

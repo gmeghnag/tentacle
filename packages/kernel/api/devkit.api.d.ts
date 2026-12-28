@@ -3,8 +3,21 @@
 // packages/kernel/CHANGELOG.md.
 
 // ---- dist/devkit/errors.d.ts ----
+import type { Usage } from "./types.ts";
 export declare class DevkitUsageError extends Error {
     name: string;
+}
+export declare class ContextWindowFullError extends Error {
+    name: string;
+    readonly stage: "preflight" | "refused" | "length";
+    readonly used: number | undefined;
+    readonly window: number | undefined;
+    usage: Usage | undefined;
+    constructor(stage: "preflight" | "refused" | "length", detail?: {
+        readonly used?: number;
+        readonly window?: number;
+        readonly cause?: unknown;
+    });
 }
 
 // ---- dist/devkit/model.d.ts ----
@@ -17,6 +30,7 @@ export interface OpenAICompatibleOptions extends SamplingOptions {
     readonly maxTokens?: number;
     readonly reasoningEffort?: "off" | "low" | "medium" | "high";
     readonly retry?: RetryOptions | false;
+    readonly contextWindow?: number;
 }
 export interface AnthropicOptions extends AnthropicSamplingOptions {
     readonly model: string;
@@ -25,6 +39,7 @@ export interface AnthropicOptions extends AnthropicSamplingOptions {
     readonly fetch?: typeof fetch;
     readonly maxTokens?: number;
     readonly retry?: RetryOptions | false;
+    readonly contextWindow?: number;
 }
 export declare function createOpenAICompatible(options: OpenAICompatibleOptions): Model;
 export declare function createAnthropic(options: AnthropicOptions): Model;
@@ -148,6 +163,11 @@ export type AgentEvent = {
     readonly type: "usage";
     readonly usage: Usage;
 } | {
+    readonly type: "compaction";
+    readonly before: number;
+    readonly after: number;
+    readonly usage: Usage;
+} | {
     readonly type: "turn_end";
     readonly stop: StopReason;
 };
@@ -162,6 +182,7 @@ export interface RunOptions extends SamplingOptions {
     readonly maxRounds?: number;
     readonly signal?: AbortSignal;
     readonly approve?: Approve;
+    readonly compact?: "auto";
 }
 export interface AgentResult {
     readonly messages: Message[];
@@ -219,7 +240,7 @@ export declare class ImageVerifyUnavailableError extends Error {
 
 // ---- dist/index.d.ts ----
 export { ImageVerifyUnavailableError, ModelConnectionError, ModelRequestError, ModelServerError, ModelStreamCutError, ToolCallLeakError, } from "./errors.ts";
-export { DevkitUsageError } from "./devkit/errors.ts";
+export { ContextWindowFullError, DevkitUsageError } from "./devkit/errors.ts";
 export { type AnthropicOptions, type OpenAICompatibleOptions, createAnthropic, createOpenAICompatible, } from "./devkit/model.ts";
 export { defineTool } from "./devkit/tool.ts";
 export { runAgent } from "./devkit/run.ts";

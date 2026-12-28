@@ -32,7 +32,15 @@
         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"get_order\",\"arguments\":\"{\\\"id\\\":\\\"42\\\"}\"}}]}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n",
         "data: {\"choices\":[{\"delta\":{\"content\":\"Your order \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"has shipped.\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
       ],
-      "cancelHeadChunks": 1
+      "cancelHeadChunks": 1,
+      "compaction": {
+        "refusal": {
+          "status": 400,
+          "body": "{\"error\": {\"message\": \"This model's maximum context length is 16000 tokens\"}}"
+        },
+        "summary": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Goals: find order 42.\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":300,\"completion_tokens\":8}}\n\ndata: [DONE]\n\n",
+        "answer": "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Order 42 has shipped.\"}}]}\n\ndata: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":6}}\n\ndata: [DONE]\n\n"
+      }
     },
     "anthropic": {
       "rounds": [
@@ -40,7 +48,28 @@
         "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":20}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Your order \"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"has shipped.\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":4}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
       ],
       "cancelHeadChunks": 3,
-      "usageEvents": 2
+      "usageEvents": 2,
+      "compaction": {
+        "refusal": {
+          "status": 400,
+          "body": "{\"type\": \"error\", \"error\": {\"type\": \"invalid_request_error\", \"message\": \"prompt is too long: 20000 tokens > 16000 maximum\"}}"
+        },
+        "summary": "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":300}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Goals: find order 42.\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":8}}\n\ndata: {\"type\":\"message_stop\"}\n\n",
+        "answer": "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":120}}}\n\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Order 42 has shipped.\"}}\n\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":6}}\n\ndata: {\"type\":\"message_stop\"}\n\n"
+      }
+    }
+  },
+  "compaction": {
+    "contextWindow": 16000,
+    "summaryHead": "[devkit: summary of the earlier conversation]",
+    "summaryMarker": "You compress a conversation",
+    "expect": {
+      "events": ["compaction", "text", "turn_end"],
+      "stop": "end_turn",
+      "usage": {
+        "promptTokens": 420,
+        "completionTokens": 14
+      }
     }
   }
 }

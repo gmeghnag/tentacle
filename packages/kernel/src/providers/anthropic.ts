@@ -128,7 +128,40 @@ export interface AnthropicProviderConfig {
   readonly frameTools?: readonly string[];
   /** The note on a frame left out by that budget; default `defaultFrameNote`. */
   readonly frameNote?: (label: string) => string;
+  /**
+   * Probe the context window (`serverContextWindow`) from the Models API
+   * (docs/feat/tentacle-devkit.md S3c-2). Default OFF: only the devkit's
+   * `createAnthropic` sets it — tentacle's Anthropic provider reports no
+   * server window, so its budget window never moves (`agent.ts` `budgetWindow`).
+   */
+  readonly probeWindow?: boolean;
 }
+
+/**
+ * Context windows of Claude models, by exact id — the fallback when the
+ * Models API cannot be read (Anthropic's models table, 2026-12-10). A dated
+ * alias, or a gateway id (`anthropic.…`), is not in it: `undefined`.
+ */
+export const ANTHROPIC_KNOWN_WINDOWS: Readonly<Record<string, number>> = {
+  "claude-fable-5-2": 1_000_000,
+  "claude-fable-5-1": 1_000_000,
+  "claude-fable-5": 1_000_000,
+  "claude-opus-5-6": 1_000_000,
+  "claude-opus-5-5": 1_000_000,
+  "claude-opus-5": 1_000_000,
+  "claude-opus-4-8": 1_000_000,
+  "claude-opus-4-7": 1_000_000,
+  "claude-opus-4-6": 1_000_000,
+  "claude-sonnet-5-6": 1_000_000,
+  "claude-sonnet-5-5": 1_000_000,
+  "claude-sonnet-5": 1_000_000,
+  "claude-sonnet-4-6": 1_000_000,
+  "claude-haiku-5-5": 1_000_000,
+  "claude-haiku-4-5": 200_000,
+};
+
+/** The bound on the Models API window probe (as the OpenAI-compatible one). */
+export const ANTHROPIC_WINDOW_PROBE_TIMEOUT_MS = 1500;
 
 /** A content block while streaming: text/thinking accumulate, tool_use buffers JSON. */
 interface OpenBlock {
@@ -159,10 +192,64 @@ export class AnthropicProvider implements ModelProvider {
    */
   private samplingRefused: SamplingDrop = NO_SAMPLING_DROP;
 
+  /**
+   * The context window, from `GET {baseURL}/models/{model}` → `max_input_tokens`,
+   * else `ANTHROPIC_KNOWN_WINDOWS`, else `undefined`. Memoised, bounded, never
+   * rejects. Assigned PER INSTANCE and only with `probeWindow`: a provider
+   * without the flag has no such property at all (S3c revision 1, R5).
+   */
+  declare readonly serverContextWindow?: () => Promise<number | undefined>;
+
   constructor(config: AnthropicProviderConfig) {
     this.config = config;
     this.id = config.id ?? `anthropic:${config.model}`;
     this.doFetch = config.fetch ?? fetch;
+    if (config.probeWindow === true) {
+      let probed: Promise<number | undefined> | undefined;
+      Object.defineProperty(this, "serverContextWindow", {
+        value: (): Promise<number | undefined> => {
+          probed ??= this.probeWindow();
+          return probed;
+        },
+        enumerable: false,
+      });
+    }
+  }
+
+  /** One bounded Models API read; any failure falls back to the known table. */
+  private async probeWindow(): Promise<number | undefined> {
+    const known = ANTHROPIC_KNOWN_WINDOWS[this.config.model];
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ANTHROPIC_WINDOW_PROBE_TIMEOUT_MS);
+    try {
+      const headers: Record<string, string> = {
+        "anthropic-version": this.config.anthropicVersion ?? ANTHROPIC_DEFAULT_VERSION,
+      };
+      if (this.config.apiKey) {
+        headers["x-api-key"] = this.config.apiKey;
+      }
+      const url = `${this.config.baseURL.replace(/\/$/, "")}/models/${encodeURIComponent(this.config.model)}`;
+      const read = (async () => {
+        const res = await this.doFetch(url, { method: "GET", headers, signal: controller.signal });
+        if (!res.ok) {
+          return undefined;
+        }
+        const body = (await res.json()) as { max_input_tokens?: unknown };
+        const window = body.max_input_tokens;
+        return typeof window === "number" && Number.isInteger(window) && window > 0
+          ? window
+          : undefined;
+      })();
+      const cut = new Promise<undefined>((resolve) => {
+        controller.signal.addEventListener("abort", () => resolve(undefined), { once: true });
+      });
+      return (await Promise.race([read.catch(() => undefined), cut])) ?? known;
+    } catch {
+      return known;
+    } finally {
+      clearTimeout(timer);
+      controller.abort();
+    }
   }
 
   /** The `max_tokens` this provider always sends when the request has none (D2). */

@@ -1,1 +1,1 @@
-- **Embeddable agent devkit.** tentacle's agent core — the loop, OpenAI-compatible and Anthropic streaming, images and tool calls — is packaged as `@tentacle-so/devkit` (0.x), built and tested on Node, Bun and workerd; publishing is a separate owner step.
+- **Embeddable agent devkit.** tentacle's agent core — the loop, OpenAI-compatible and Anthropic streaming, images, tool calls and auto-compaction — is packaged as `@tentacle-so/devkit` (0.x), built and tested on Node, Bun and workerd; publishing is a separate owner step.

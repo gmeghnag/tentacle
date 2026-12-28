@@ -3,6 +3,7 @@
 import {
   type AgentEvent,
   type AgentResult,
+  ContextWindowFullError,
   type Message,
   ModelRequestError,
   createAnthropic,
@@ -14,8 +15,12 @@ import { zodTool } from "@tentacle-so/devkit/zod";
 import { z } from "zod";
 
 const model = process.env.KEY
-  ? createAnthropic({ model: "m", apiKey: process.env.KEY })
-  : createOpenAICompatible({ baseURL: "http://localhost:8080/v1", model: "m" });
+  ? createAnthropic({ model: "m", apiKey: process.env.KEY, contextWindow: 200_000 })
+  : createOpenAICompatible({
+      baseURL: "http://localhost:8080/v1",
+      model: "m",
+      contextWindow: 32_768,
+    });
 const tool = defineTool<{ id: string }>({
   name: "get_order",
   description: "Look up an order",
@@ -33,11 +38,19 @@ const messages: Message[] = [
 ];
 
 export async function main(): Promise<AgentResult> {
-  const run = runAgent({ model, messages, tools: [tool, zt], approve: async () => true });
+  const run = runAgent({
+    model,
+    messages,
+    tools: [tool, zt],
+    approve: async () => true,
+    compact: "auto",
+  });
   for await (const event of run) {
     const e: AgentEvent = event;
     if (e.type === "text") {
       process.stdout.write(e.delta);
+    } else if (e.type === "compaction") {
+      console.error(e.before, e.after, e.usage.promptTokens);
     }
   }
   try {
@@ -45,6 +58,9 @@ export async function main(): Promise<AgentResult> {
   } catch (error) {
     if (error instanceof ModelRequestError) {
       console.error(error.status);
+    }
+    if (error instanceof ContextWindowFullError) {
+      console.error(error.stage, error.used, error.window, error.usage?.promptTokens);
     }
     throw error;
   }
