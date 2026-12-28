@@ -164,6 +164,8 @@ Red first (§9): written against the missing functions/fields, shown failing on 
 - A blur during the pill press was not observed (the reducer is insurance, covered by unit tests).
 - Live use on the owner's phone: pending (the task stays in `execution` until then).
 
+**Review nits pinned:** `composer-field-layout.test.ts` now greps the pill's `onPressIn`/`onPressOut` wiring and the `modelChipMaxWidth({ windowWidth, fontScale, sendNow, caption, micShown, slotShown })` call in `Composer.tsx`; each shown red by removing the wiring (1 fail), green after reverting (31 pass).
+
 **Cleanup:** on the M1 the separate worktree and its DerivedData were removed, its pushed branch ref deleted, both simulators shut down (appearance/size reset), no harness process left; `~/tentacle` untouched (its own uncommitted change is still there). Nothing started on this Mac.
 
 ## Review

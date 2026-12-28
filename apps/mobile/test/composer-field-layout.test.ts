@@ -247,6 +247,17 @@ describe("the shape: the component only draws what `composerShape` returns", () 
     expect(COMPOSER).toContain("const reduceMotion = useReduceMotion() !== false;");
   });
 
+  test("the model pill's press is wired to the focus reducer, and its width to the row budget", () => {
+    // Without `pressOut` the press never ends and a later blur is held until the
+    // pill unmounts; without `pressIn` there is no press to hold a blur for.
+    expect(COMPOSER).toContain('onPressIn={() => dispatchFocus("pressIn")}');
+    expect(COMPOSER).toContain('onPressOut={() => dispatchFocus("pressOut")}');
+    // The pill's cap is the pure budget fed with the row's other occupants.
+    expect(COMPOSER).toMatch(
+      /maxWidth=\{modelChipMaxWidth\(\{\s*windowWidth,\s*fontScale,\s*sendNow,\s*caption:[^}]*micShown:[^}]*slotShown:[^}]*\}\)\}/,
+    );
+  });
+
   test("a mic tap from the resting row animates the shape it opens (D5)", () => {
     expect(COMPOSER).toMatch(/if \(compact\) \{\s*shapeChange\(\);\s*\}\s*onMic\(\);/);
   });
