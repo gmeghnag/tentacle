@@ -2,7 +2,7 @@
   "expo": {
     "name": "tentacle",
     "slug": "tentacle",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "scheme": "tentacle",
     "userInterfaceStyle": "automatic",
     "ios": {
