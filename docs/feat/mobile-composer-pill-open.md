@@ -1,6 +1,6 @@
 # feat/mobile-composer-pill-open — The model pill only when the composer is open
 
-> **Status:** implementation (revision 2, awaiting approval)
+> **Status:** execution (live use on the owner's phone pending)
 > **Branch:** `feat/mobile-composer-pill-open`
 > **Size:** S · **Blast:** contained (mobile UI only; no protocol, daemon, persistence or §7 invariant) · **Suited:** Sonnet executes, standard in-context Review
 > **Changelog:** `changelog.d/mobile-composer-pill-open.changed.md`
@@ -132,53 +132,39 @@ Red first (§9): written against the missing functions/fields, shown failing on 
 
 ## Execution
 
-*— (not started)*
+*— claude-sonnet-5-5, 2026-12-28*
 
-## Plan review
+**Repro (before any edit):** `rg showPill apps/mobile/src` → nothing; `rg "chipExtra|setClusterWidth" apps/mobile/src/ui/Composer.tsx` → `:257-259` (measured compact pill). Confirmed.
 
-*— claude-sonnet-5-5, 2026-12-28 (same model family as the planner, fresh context: shared blind spots possible). Static review + arithmetic only: the branch holds the plan, no code, so no M1 build was run (nothing of the feature exists to shoot; the 390-pt-class sim on the M1 is iPhone 17e `D1ABFD2A-…`, unused). Nothing started, nothing to clean.*
+**As built, in order (red first each time):**
+1. `composer-shape.ts` + test: `chip` input, `showPill` (= open ∧ chip). Red: the 6 existing `toEqual` cases (now carrying `showPill: false`) and the new table failed on the missing field; green after.
+2. `composer-focus.ts` + `composer-focus.test.ts` (stub first: 6 of 9 red on the assertions). Reducer as planned (deferred blur, `focus` clears `blurPending`/`pressing`, `pressOut` idempotent, stale key reset, `focusShouldAnimate`). Mutation (blur ignores `pressing`) → 2 tests red, reverted.
+3. `model-chip.ts`: `modelChipMaxWidth(input)` budget with independent literals (390 + Send now → 108, 208 without, 402 → 120, caption → 78, fontScale 1.4, floor 64). Red: `NaN`.
+4. `ui/Composer.tsx` / `ui/ModelChip.tsx`: no `clusterWidth`/`onLayout`/`chipExtra`, compact input always `marginLeft: 38`; pill only on `view.showPill`; `dispatchFocus` (animates only on a real focus change); `pressOut` effect when the pill unmounts; `onPressIn/Out` on the pill; budget fed from `windowWidth`, `fontScale`, Send now, caption, mic, slot.
+5. `55b-model-chip.yaml` rewritten as planned; changelog fragment `mobile-composer-pill-open.changed.md`.
 
-**VERDICT: REQUEST-CHANGES** (small, plan-level; the design itself holds)
+**Drift from the plan (all small):**
+- `composer-field-layout.test.ts` pinned the old inline focus code in `Composer.tsx` (2 source-grep tests): updated to the reducer / `dispatchFocus` wiring.
+- `tools/mockup-kit/generated/*` is extracted from `Composer.tsx` constants; removing the unused `PLUS_HIT`/`INPUT_LEFT` made it drift → regenerated with `bun run mockup-kit`.
+- This doc's QA step 1 had the host address; the personal-details test caught it → generalised.
+- The Pressability order assumption (plan «unproven premise») turned out irrelevant in practice: on the M1 the tap on the pill with the keyboard up opened the sheet (flow 55b PASS ×5, no lost tap). Whether a blur arrives during the press was not observed.
 
-1. **Reducer hole: a focus during a pending blur.** `composer-focus.ts` spec has `focus → focused: true` but does not clear `blurPending`. Sequence blur(pending) → refocus (`focusKey` effect, `Composer.tsx:233-237`) → `pressOut` → the stale blur unfocuses a focused field. Spec: `focus` clears `blurPending`; add the test.
-2. **Stuck `pressing`.** If the pill unmounts mid-press (`modelChip.visible` flips on a momentary empty model, `model-chip.ts` `visible: id !== ""`) `pressOut` never fires; `pressing` stays true and every later blur is deferred forever (composer stuck open). Spec: reset `pressing` on `focus`/on the pill's unmount, with a test.
-3. **Deferred collapse loses its animation.** `onBlur` calls `shapeChange()` (`Composer.tsx:312`) while the shape is held; the real collapse happens at `pressOut`. Say where `animateNextLayout` fires for the deferred case.
-4. **The N1 test is circular as written** («pill + occupants ≤ rowWidth» built from the function's own constants). Pin independent literals (e.g. 390, Send now+mic+slot → 108) so a wrong occupant constant fails.
-5. **`rows: 1 | 2` is dead:** `Composer.tsx` already branches on `shape`. Drop it (AGENTS §7 ceremony), or name its consumer.
-6. **Stale citations:** `composer-shape.ts:67-76` is `:67-76`; `Composer.tsx:300` marginLeft is `:292`, cluster `:318-350`; `~430/~410/~455` are `:488/:514/:497`; `:240-244` is `:237-242`. Fix them.
-7. **Unproven premise, correctly flagged:** `onPressOut` runs before `onPress` in Pressability (deactivate, then press); safe only through React batching. Keep the M1 check as blocking, and note the likelier truth: a Pressable touch does not blur a TextInput on iOS, so the race may never occur and only the sheet's own blur matters (after `onPress`).
+**Gate:** see the end of this section.
 
-**Premise table** (Composer.tsx): `clusterWidth`/`chipExtra` `:257-259` TRUE; `setFocus` keyed `:242` TRUE; `onLayout` `:321` TRUE; `modelChipMaxWidth` call `:345` TRUE; `model-chip.ts:67` TRUE; row padding 24+12+2+4 = 42 TRUE (`styles.bar/field/body`); `composerShape` rule `:67` TRUE (cited lines wrong); input first child TRUE (`:283-286`); `rg showPill` empty TRUE; e2e flows pinning the pill: only `55b` (`rg composer-model-chip e2e`) TRUE; `e2e-flows.test.ts` does not mention it.
+**Simulator QA (M1 only; Release build of the branch in a separate worktree, removed afterwards).** Maestro: `55b-model-chip` and `13-send-now` (with temporary screenshot steps added on the M1 only, not committed: `qa-first-frame`, `qa-sendnow-rest/open/draft`), PASS in every pass. Passes: (1) iPhone 17 Pro **402 pt**, light, model `mock-model`; (2) 402 pt, **dark**, long model `qwen3.8-27b-nvfp4-vision:high`; (3) iPhone 17e **390 pt** (screenshot 1170 px ÷ 3), light, long name; (4) 390 pt, Dynamic Type `extra-extra-extra-large`, long name. Screenshots copied to `.tentacle/tmp/mobile-composer-pill-open/qa/{light-402,dark-long-402,light-long-390,xxxl-390}/` (each: `qa-first-frame`, `model-chip-rest`, `model-chip-open`, `model-chip-draft`, `qa-sendnow-rest`, `qa-sendnow-open`, `qa-sendnow-draft`).
 
-**Fidelity to variant C:** matches (`variante-C.png`: rest = `+`·placeholder·mic, no pill; «Send now» compact hides the hint; open = text, then `+`·pill·spacer·mic·↑). NOT in the mockup: open + Send now + long name (the 108 pt pill, N1) — an extrapolation. Send now ≈ 13+4+~48+20 ≈ 85 pt vs the budgeted 96: conservative by ~11 pt, to be corrected on the M1 as the plan says.
+**Compared with `variante-C.png` / `confronto.png`:** rest (402 and 390): one row, `+` · «Message tentacle» whole, no pill — matches frames a/b. First frame right after the session opens (`qa-first-frame`): already final, no jump (N2). Field tapped, empty: text on top, `+` · pill · … · ↑ below — matches frame d. Running turn + queued message: compact row `+` · Send now · ■, no hint, no pill — matches frame c; tapped: row 1 hint, row 2 `+` · pill · Send now · ■ with the long name shortened (`qwen3.8-27b-nvf… high` at 402, `qwen3.8-27b-n… high` at 390, `qwen…` at the larger type), the input untouched (N1). Draft of 3 lines + long name: pill whole beside `+`, ↑ right. Dark matches light. **Nothing needed fixing.**
 
-**Nits really fixed:** N2 yes by construction (nothing measured; compact `marginLeft` constant 38). N1 yes in compact (no pill) and in open (own input row + budget, gap count: cluster's internal 4 + 4 top-level gaps = 20, matches the plan's number).
+**Not covered (stated honestly):**
+- **Locked + toast:** not reachable on the harness (its daemon always offers `models`); covered by the existing controller test only, as in `mobile-model-chip`. No screenshot.
+- **Mic button:** the simulator has no dictation, so `mic` is `hidden` and no frame shows the mic; therefore the pill budget was checked on screen only for the no-mic row (402: 167 pt pill = 360 − 44 − 96 − 36 − 16, as the formula says), and the with-mic numbers (108 / 120) rest on the unit literals. Verify on the owner's phone with a long name + Send now.
+- «Send now» is ≈ 90 pt on screen vs 96 budgeted (conservative, fine).
+- Dynamic Type at the accessibility sizes: the harness fails in the pairing screen at `accessibility-extra-extra-extra-large` before the composer (not this change); `extra-extra-extra-large` (the highest non-AX) passes.
+- Dictation caption row and 430 pt width: unit literals only.
+- A blur during the pill press was not observed (the reducer is insurance, covered by unit tests).
+- Live use on the owner's phone: pending (the task stays in `execution` until then).
 
-**Tests that can fail:** shape/focus/budget tests are red-first-able (missing fields/functions); `composer-focus` mutation (ignore `pressing`) is sound. The e2e is red on the old build at the first `assertNotVisible` but runs only on the M1.
-
-**Attacks tried:** (a) focus-then-refocus race → finding 1; (b) unmount mid-press → 2; (c) `focusOnMount`/`focus` prop default false, so no pill at rest by autofocus — nothing found; (d) other flows depending on a rest pill → none; (e) open row wrapping with spacer `flex:1`, basis 0 → holds; (f) locked/no-model paths → consistent with `showPill` rule.
-
-**Executor/planner behaviour:** plan verified against code, honest about unproven items; citations were not re-checked after edits.
-
-## Plan review round 2
-
-*— claude-sonnet-5-5, 2026-12-28 (same model family as the planner, fresh context). Static check only: the branch still holds a plan, no code, so no M1 build/sim was run and nothing needs cleaning.*
-
-**VERDICT: APPROVE** (two nits, not blocking)
-
-Round-1 findings, each checked against the revised text and the code:
-
-1. Focus during pending blur — **fixed**: `focus` clears `blurPending`; test «blur(pending) → focus → pressOut stays focused» listed.
-2. Stuck `pressing` — **fixed**: `focus` resets it, and the Composer dispatches `pressOut` when `showPill` turns false; test listed.
-3. Lost animation — **fixed**: `dispatchFocus` animates only when `composerFocused` changes (held blur: no; applying `pressOut`: yes); test on `shouldAnimate` listed. (`shouldAnimate` is named only in the tests; make sure the reducer module exports it.)
-4. Circular budget test — **fixed**, and I re-derived the literals by hand from the real styles: 390 → 348 row; with Send now: 348−44−44−36−96−(4 top-level gaps + 4 cluster gap = 20) = **108** ✓; without: 348−124−16 = **208** ✓ (the old «≈204» was wrong, correctly fixed); 402 → 360 → **120** ✓; caption adds 26 + one 4 pt gap → **78** ✓; fontScale 1.4 → `ceil(96×1.4)` = 135 ✓.
-5. `rows` — **fixed**: removed from the design and the files list.
-6. Citations — **fixed**: `Composer.tsx:233-237`, `:237-242`, `:262`, `:292`, `:306-313`, `:514`, `:488` and `composer-shape.ts:56-76` all match.
-7. Premise — **fixed**: the M1 check is marked blocking, the likelier truth stated.
-
-Nits: (a) `Composer.tsx:497-507` cites the field/input styles, the wrapping `body` is `:506-513`; (b) `focus` resetting `pressing` is correct but means a focus event during a real press lets a later blur apply at once; harmless (the press still completes), mention in a test comment.
-
-Nothing new found in the revision (no new failure mode, no contradiction with variant C or the 390/402 numbers). The M1 QA stays the executor's blocking step.
+**Cleanup:** on the M1 the separate worktree and its DerivedData were removed, its pushed branch ref deleted, both simulators shut down (appearance/size reset), no harness process left; `~/tentacle` untouched (its own uncommitted change is still there). Nothing started on this Mac.
 
 ## Review
 
