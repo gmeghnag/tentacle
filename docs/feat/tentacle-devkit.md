@@ -3837,3 +3837,35 @@ Timeouts / contended / infra: 0 of 44 in both. Flips (n=2): go-ledgerd, git-mult
 - Harness bench (forced 32k window, ≥1 `auto_compact` event per arm): the orchestrator's, required before merge — not run.
 
 *— claude-opus-5-5, 2026-12-28*
+
+## Review — S3c
+
+*— claude-opus-5-5, 2026-12-28 (fresh context; SAME model as the executor and the plan reviewers: shared blind spots possible). Reviewed at `7b245bfe7`.*
+
+**VERDICT: APPROVE.** Nothing blocks. The nits below can go into a follow-up. The harness bench (≥ 1 `auto_compact` per arm) is still the orchestrator's merge gate.
+
+**Gate (re-run):** `bun run check` exit 0. 31,070 pass, 29 skip (opt-in baseline), 0 fail, across 2,190 files. Typecheck and Biome are clean.
+
+**Premise table**
+
+| Claim | Result |
+|---|---|
+| Tentacle's compaction is byte-identical (golden recorded on the code before the move) | TRUE. Mutations of the MOVED kernel code: `KEEP_RECENT_DIVISOR` 8→7 → golden 2/4 red; the `kept` skill line text → 3/4 red; `renderMessage`'s role casing → 4/4 red. `MAX_CHUNK_SPLITS` 3→2 leaves the golden green, but `compact-bounded.test.ts` goes red («fails after 3 halvings»). Every mutation was reverted and the tree is clean. |
+| One `CompactError` | TRUE. Agent's === kernel's === the `@tentacle/kernel/internal/compact` export (scratch script). It is not on the public façade. A devkit caller sees it only as `ContextWindowFullError.cause`. |
+| Anchored preflight with a declared window lower than the real one | TRUE. End-to-end trace (`.tentacle/tmp/s3c-review/trace.ts`): declared 16k, server `/props` 131,072 that never refuses, a real tokenizer denser than the devkit's (2.5 chars/token), 5 KB tool results. Compaction runs BEFORE the round measured at 12,519, which is past the `full` line of 11,584. With `onUsage` muted, that round is sent (and test 12 goes red). No round goes over the declared window. |
+| `contextWindow` on both factories, probe failure, unknown models | TRUE. 8a covers both factories. Scratch trace on `createAnthropic`: a hanging `/models` → bounded at about 1,505 ms → the table (`claude-haiku-4-5`) or `undefined`. A 404 with an unknown or gateway id → `DevkitUsageError` and no POST. The same id with a declared window → the declared window is used. Tentacle's provider never probes (tests at the provider level and through `Agent`). |
+| Tool-call pairs are never split | TRUE. The devkit uses the shared `recentTailStart`, and its start is always after the leading `system` messages, so the `system` option stays at index 0. Mutation (drop `unmatched.size === 0`) → `recentTailStart` «a pair whose call no longer fits…» red. |
+| Public API | Additive only: `contextWindow` ×2, `compact?: "auto"`, the `compaction` event, `ContextWindowFullError` (runtime export + `.d.ts` snapshot). The new `./internal/*` subpaths stay out of the public closure (api-report green). |
+
+**Findings (nits, non-blocking)**
+1. No devkit-level test asserts that a compacted request carries no dangling `tool` result. Pairing is pinned only by the shared `recentTailStart` unit test. Add a tail that starts inside a tool round to `devkit-compact.test.ts`.
+2. `ContextWindowFullError.usage` is a mutable public field (`errors.ts`, snapshot). It is set after the fact by `run.ts`. Consider `readonly` plus an internal setter before 1.0.
+3. The probe's timeout path (a hanging `/models`) has no test in the suite. It works in my trace.
+4. Test 9 (min(declared, server)) runs on OpenAI only. The Anthropic min path is exercised only through the shared `windowOf`.
+5. `ANTHROPIC_KNOWN_WINDOWS` values are not checked against a source in this review. A stale entry that OVERSTATES a window delays the preflight. It still converges: refusal → compaction → split → `noFit` → `ContextWindowFullError`.
+
+**Attacks tried:** a summary refused by the server (the table overstated the window) → split → `CompactError` → `ContextWindowFullError`, holds. Final round full → swallowed as `capped`, the same as tentacle, holds. Anthropic `promptTokens` as the anchor includes cache read/creation (`anthropic.ts:433-436`), holds. A second fill → `ContextWindowFullError` with `usage`, holds (trace). The mutations above all bit.
+
+**Unverified:** live Anthropic thinking blocks in the kept tail; the harness bench.
+
+**Executor:** honest and precise. The drift is declared (test 3 was vacuous and was fixed, 4b was redesigned), the red-first evidence is recorded, and nothing is over-claimed.
