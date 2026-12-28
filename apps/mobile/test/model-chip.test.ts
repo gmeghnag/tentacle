@@ -54,15 +54,37 @@ describe("chipPress / toast", () => {
   });
 });
 
-describe("modelChipMaxWidth", () => {
-  test("402 pt compact: the input keeps >= 80 pt", () => {
-    const max = modelChipMaxWidth(402, "compact");
-    const field = 402 - 24 - 14;
-    expect(field - 44 - 4 - max - 4 - 44).toBeGreaterThanOrEqual(80);
+describe("modelChipMaxWidth (the open row's budget, independent literals)", () => {
+  const row = {
+    fontScale: 1,
+    sendNow: false,
+    caption: false,
+    micShown: true,
+    slotShown: true,
+  };
+  test("390 pt: Send now + mic + slot leave 108 pt; without Send now 208 pt", () => {
+    expect(modelChipMaxWidth({ ...row, windowWidth: 390, sendNow: true })).toBe(108);
+    expect(modelChipMaxWidth({ ...row, windowWidth: 390 })).toBe(208);
   });
-  test("open shape allows more; never negative on tiny widths", () => {
-    expect(modelChipMaxWidth(402, "open")).toBeGreaterThan(modelChipMaxWidth(402, "compact"));
-    expect(modelChipMaxWidth(0, "compact")).toBe(0);
-    expect(modelChipMaxWidth(-5, "open")).toBe(0);
+  test("402 pt with Send now: 120 pt", () => {
+    expect(modelChipMaxWidth({ ...row, windowWidth: 402, sendNow: true })).toBe(120);
+  });
+  test("the mic caption (26 pt + a gap) lowers it", () => {
+    expect(modelChipMaxWidth({ ...row, windowWidth: 390, sendNow: true, caption: true })).toBe(78);
+  });
+  test("a larger font widens Send now: 1.4 at 390 pt", () => {
+    // 348 − (44 + 44 + 36 + ceil(96 × 1.4) = 135) − 5 gaps × 4
+    expect(modelChipMaxWidth({ ...row, windowWidth: 390, sendNow: true, fontScale: 1.4 })).toBe(
+      348 - 44 - 44 - 36 - 135 - 20,
+    );
+  });
+  test("a missing mic or slot gives its room back", () => {
+    expect(modelChipMaxWidth({ ...row, windowWidth: 390, micShown: false })).toBeGreaterThan(208);
+    expect(modelChipMaxWidth({ ...row, windowWidth: 390, slotShown: false })).toBeGreaterThan(208);
+  });
+  test("never below the floor, never negative", () => {
+    expect(modelChipMaxWidth({ ...row, windowWidth: 0 })).toBe(64);
+    expect(modelChipMaxWidth({ ...row, windowWidth: -5, sendNow: true, caption: true })).toBe(64);
+    expect(modelChipMaxWidth({ ...row, windowWidth: 320, sendNow: true, caption: true })).toBe(64);
   });
 });

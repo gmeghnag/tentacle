@@ -21,6 +21,7 @@ const input = (over: Partial<ComposerShapeInput> = {}): ComposerShapeInput => ({
   slot: "up-dim",
   sendNow: false,
   placeholder: HINT,
+  chip: false,
   ...over,
 });
 
@@ -28,7 +29,12 @@ const shapeOf = (over: Partial<ComposerShapeInput> = {}) => composerShape(input(
 
 describe("one row at rest (OD1), today's two rows once it holds anything (OD3)", () => {
   test("empty, untouched, nothing to send: compact — and the dimmed ↑ is gone (OD2)", () => {
-    expect(shapeOf()).toEqual({ shape: "compact", slotShown: false, placeholder: HINT });
+    expect(shapeOf()).toEqual({
+      shape: "compact",
+      slotShown: false,
+      placeholder: HINT,
+      showPill: false,
+    });
   });
 
   test("focused and empty: open, with today's dimmed ↑ (D2: the open shape is unchanged)", () => {
@@ -36,12 +42,18 @@ describe("one row at rest (OD1), today's two rows once it holds anything (OD3)",
       shape: "open",
       slotShown: true,
       placeholder: HINT,
+      showPill: false,
     });
   });
 
   test("a draft keeps it open, blur or not — whitespace counts (D1)", () => {
     for (const draft of ["x", " ", "\n", "a longer thought"]) {
-      expect(shapeOf({ draft })).toEqual({ shape: "open", slotShown: true, placeholder: HINT });
+      expect(shapeOf({ draft })).toEqual({
+        shape: "open",
+        slotShown: true,
+        placeholder: HINT,
+        showPill: false,
+      });
     }
   });
 
@@ -70,6 +82,7 @@ describe("the resting row still carries every ACTION, and drops only the dead on
       shape: "compact",
       slotShown: true,
       placeholder: HINT,
+      showPill: false,
     });
   });
 
@@ -80,6 +93,7 @@ describe("the resting row still carries every ACTION, and drops only the dead on
       shape: "compact",
       slotShown: true,
       placeholder: HINT,
+      showPill: false,
     });
   });
 
@@ -88,6 +102,7 @@ describe("the resting row still carries every ACTION, and drops only the dead on
       shape: "compact",
       slotShown: true,
       placeholder: "",
+      showPill: false,
     });
     // Open: the hint is the screen's, pill or not (D4 is about the closed row).
     expect(shapeOf({ sendNow: true, focused: true }).placeholder).toBe(HINT);
@@ -135,6 +150,43 @@ describe("`composerHolds` is the only definition of “holds something” (D1)",
     for (const state of states) {
       const holds = composerHolds(state);
       expect(composerShape(state).shape === "open").toBe(state.focused || holds);
+    }
+  });
+});
+
+describe("the model pill shows iff the field is open (docs/feat/mobile-composer-pill-open.md)", () => {
+  const chipOn = (over: Partial<ComposerShapeInput> = {}) =>
+    composerShape(input({ chip: true, ...over }));
+
+  test("at rest (empty, unfocused) there is no pill — also with Send now, stop or the clock", () => {
+    expect(chipOn().showPill).toBe(false);
+    expect(chipOn({ sendNow: true, slot: "stop" }).showPill).toBe(false);
+    expect(chipOn({ slot: "clock" }).showPill).toBe(false);
+  });
+
+  test("every cause of the open shape shows it: focus, draft (whitespace too), attachment, mic, edit", () => {
+    for (const over of [
+      { focused: true },
+      { draft: "x" },
+      { draft: " " },
+      { attachments: 1 },
+      { mic: "preparing" as MicButton },
+      { mic: "listening" as MicButton },
+      { mic: "finalizing" as MicButton },
+      { editing: true },
+    ]) {
+      expect(chipOn(over).showPill).toBe(true);
+    }
+  });
+
+  test("no model to show (chip false) means no pill even when open", () => {
+    expect(composerShape(input({ chip: false, focused: true })).showPill).toBe(false);
+  });
+
+  test("the pill and the open shape never disagree", () => {
+    for (const over of [{}, { focused: true }, { draft: "x" }, { sendNow: true }]) {
+      const view = chipOn(over);
+      expect(view.showPill).toBe(view.shape === "open");
     }
   });
 });

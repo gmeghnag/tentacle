@@ -29,6 +29,10 @@
  * moving it (a re-parent) or mounting anything before it would remount the
  * native input, and the tap that opens the field would drop the keyboard.
  *
+ * The model pill (docs/feat/mobile-composer-pill-open.md) is drawn on the OPEN shape
+ * only (`view.showPill`), right of `+` on the second row; the resting row is
+ * `+` · hint · mic and nothing in it is measured.
+ *
  * testIDs (the flows' contract): `composer-input`, `composer-photo` (the `+`),
  * `composer-send` / `composer-stop` / `composer-send-later` (the one slot),
  * `composer-mic` / `composer-mic-listening` / `composer-mic-finalizing`,
@@ -37,6 +41,13 @@
  */
 import { type ComponentRef, type JSX, useEffect, useRef, useState } from "react";
 import { Animated, Easing, Pressable, StyleSheet, View, useWindowDimensions } from "react-native";
+import {
+  type ComposerFocusEvent,
+  composerFocusInitial,
+  composerFocusReduce,
+  composerFocused,
+  focusShouldAnimate,
+} from "../composer-focus.ts";
 import { composerShape } from "../composer-shape.ts";
 import type { SendSlot } from "../composer.ts";
 import type { MicButton } from "../dictation.ts";
@@ -239,8 +250,10 @@ export function Composer({
   // The focus flag is keyed by the FIELD's key: a send remounts the input
   // (`fieldKey`), and the old one never fires `onBlur` — an unkeyed flag would
   // stay true and the field would hold its open shape with nothing in it.
-  const [focus, setFocus] = useState({ key: fieldKey, on: false });
-  const fieldFocused = focus.key === fieldKey && focus.on;
+  // `blur` during a press of the model pill is HELD until the press ends
+  // (`composer-focus.ts`), so the pill is never unmounted under the finger.
+  const [focus, setFocus] = useState(() => composerFocusInitial(fieldKey));
+  const fieldFocused = composerFocused(focus, fieldKey);
   const view = composerShape({
     focused: fieldFocused,
     draft,
@@ -250,16 +263,29 @@ export function Composer({
     slot,
     sendNow,
     placeholder,
+    chip: modelChip?.visible === true && onModelChip !== undefined,
   });
   const compact = view.shape === "compact";
-  const { width: windowWidth } = useWindowDimensions();
-  // The «+» + pill cluster's measured width: the compact input starts after it.
-  const [clusterWidth, setClusterWidth] = useState(0);
-  const chipShown = modelChip?.visible === true;
-  const chipExtra = compact && chipShown ? Math.max(0, clusterWidth - PLUS_HIT) : 0;
+  const { width: windowWidth, fontScale } = useWindowDimensions();
   // The shape changes on the person's own tap (focus / blur) and on a mic tap
   // from the resting row: the app's one layout animation (D6).
   const shapeChange = (): void => animateNextLayout(reduceMotion);
+  // Every focus event goes through here: the animation runs only when the focus
+  // the shape sees changes (a held blur does not; the pressOut that applies it does).
+  const dispatchFocus = (event: ComposerFocusEvent): void => {
+    const next = composerFocusReduce(focus, event, fieldKey);
+    if (focusShouldAnimate(focus, next, fieldKey)) {
+      shapeChange();
+    }
+    setFocus(next);
+  };
+  // The pill unmounting mid-press never reports `onPressOut`: end the press here.
+  const pillShown = view.showPill;
+  useEffect(() => {
+    if (!pillShown) {
+      setFocus((state) => composerFocusReduce(state, "pressOut", fieldKey));
+    }
+  }, [pillShown, fieldKey]);
   const disabled = button === "disabled";
   const listening = mic === "listening";
   const finalizing = mic === "finalizing";
@@ -289,7 +315,6 @@ export function Composer({
               typography.body,
               styles.input,
               compact ? styles.inputCompact : styles.inputOpen,
-              compact && chipExtra > 0 ? { marginLeft: INPUT_LEFT + chipExtra } : null,
               { color: palette.label },
             ]}
             value={draft}
@@ -304,23 +329,14 @@ export function Composer({
             returnKeyType="send"
             onSubmitEditing={onReturn}
             accessibilityLabel="Message"
-            onFocus={() => {
-              shapeChange();
-              setFocus({ key: fieldKey, on: true });
-            }}
-            onBlur={() => {
-              shapeChange();
-              setFocus({ key: fieldKey, on: false });
-            }}
+            onFocus={() => dispatchFocus("focus")}
+            onBlur={() => dispatchFocus("blur")}
           />
-          {/* «+» and the model pill: ONE leading cluster in BOTH shapes (only its
-              style switches, never its parent), so the TextInput stays the first
-              child. Compact: absolute at the row's left; open: in flow. */}
-          <View
-            testID="composer-leading"
-            onLayout={(event) => setClusterWidth(event.nativeEvent.layout.width)}
-            style={compact ? styles.clusterCompact : styles.cluster}
-          >
+          {/* «+» and, on the OPEN shape only, the model pill: ONE leading cluster in
+              BOTH shapes (only its style switches, never its parent), so the
+              TextInput stays the first child. Compact: «+» alone, absolute at the
+              row's left (nothing to measure); open: in flow. */}
+          <View testID="composer-leading" style={compact ? styles.clusterCompact : styles.cluster}>
             <Pressable
               testID="composer-photo"
               accessibilityRole="button"
@@ -338,12 +354,21 @@ export function Composer({
                 />
               </View>
             </Pressable>
-            {modelChip === undefined || onModelChip === undefined ? null : (
+            {!view.showPill || modelChip === undefined || onModelChip === undefined ? null : (
               <ModelChip
                 palette={palette}
                 view={modelChip}
-                maxWidth={modelChipMaxWidth(windowWidth, compact ? "compact" : "open")}
+                maxWidth={modelChipMaxWidth({
+                  windowWidth,
+                  fontScale,
+                  sendNow,
+                  caption: mic !== "hidden" && micCaption !== undefined,
+                  micShown: mic !== "hidden",
+                  slotShown: view.slotShown,
+                })}
                 onPress={onModelChip}
+                onPressIn={() => dispatchFocus("pressIn")}
+                onPressOut={() => dispatchFocus("pressOut")}
               />
             )}
           </View>
@@ -482,10 +507,6 @@ export function Composer({
     </View>
   );
 }
-
-/** The «+» target's width, and where the compact input starts without a pill. */
-const PLUS_HIT = 44;
-const INPUT_LEFT = 38;
 
 const styles = StyleSheet.create({
   bar: { paddingHorizontal: 12, paddingTop: 8 },

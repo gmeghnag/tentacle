@@ -16,7 +16,7 @@
     "apps/mobile/src/ui/AskSlim.tsx": "c0e6dcafb1866037f5afc597564affc6d628171a",
     "apps/mobile/src/ui/BandSection.tsx": "7b65870db2faa7a51663560d2641476973ed7b2a",
     "apps/mobile/src/ui/CodeBlock.tsx": "f196b1b871d1c7cf35eb334243897a7aed4d22e1",
-    "apps/mobile/src/ui/Composer.tsx": "176d60d693396e3c67b67634a1c00bea54d1000c",
+    "apps/mobile/src/ui/Composer.tsx": "8a9f0ad95ca425af97e2dbac65ec0187dbee9ba2",
     "apps/mobile/src/ui/FloatingActivity.tsx": "e1eacceceda88a17677e439ad7847e69382532ae",
     "apps/mobile/src/ui/GlassButton.tsx": "a595e5654c4b6167edfd83387e3322c5b1dc611c",
     "apps/mobile/src/ui/HeaderDot.tsx": "1d49445123ec6a8eabd55ef377e30c8ff4bee94d",
@@ -1046,9 +1046,7 @@
           "listening": "Stop dictation",
           "finalizing": "Transcribing"
         },
-        "HALO_SCALE": 1.3125,
-        "PLUS_HIT": 44,
-        "INPUT_LEFT": 38
+        "HALO_SCALE": 1.3125
       }
     },
     "sheet": {

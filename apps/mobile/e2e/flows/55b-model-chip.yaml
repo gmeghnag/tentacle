@@ -1,7 +1,7 @@
 appId: so.tentacle.app
 ---
-# 55b-model-chip (docs/feat/mobile-model-chip.md): the model is a filled pill next
-# to «+» in the composer; a tap opens the EXISTING Model sheet; the session header
+# 55b-model-chip (docs/feat/mobile-model-chip.md, docs/feat/mobile-composer-pill-open.md):
+# the model is a filled pill next to «+» in the OPEN composer (not at rest); a tap opens the EXISTING Model sheet; the session header
 # no longer shows the model. The locked case (a handle without `models`) is not
 # reachable here — the harness daemon always offers them — so it is covered by the
 # controller test only.
@@ -18,14 +18,26 @@ appId: so.tentacle.app
     visible:
       id: "floating-activity"
     timeout: 30000
+# Rest: ONE row, no pill (docs/feat/mobile-composer-pill-open.md, variant C).
 - extendedWaitUntil:
     visible:
-      id: "composer-model-chip"
+      id: "composer-compact"
     timeout: 10000
+- assertNotVisible:
+    id: "composer-model-chip"
 - takeScreenshot: model-chip-rest
 # The header keeps the folder; the model is gone from it.
 - assertNotVisible:
     id: "session-header-model"
+# Tapping the field opens it: the pill appears beside «+» on the second row.
+- tapOn:
+    id: "composer-input"
+- extendedWaitUntil:
+    visible:
+      id: "composer-model-chip"
+    timeout: 5000
+- takeScreenshot: model-chip-open
+# Tap the pill with the keyboard up: the picker opens (no lost tap on a blur).
 - tapOn:
     id: "composer-model-chip"
 - extendedWaitUntil:
@@ -42,8 +54,13 @@ appId: so.tentacle.app
     notVisible:
       id: "model-sheet"
     timeout: 10000
-- assertVisible:
-    id: "composer-model-chip"
+# After the sheet the field may be closed: tap it again, the pill is back.
+- tapOn:
+    id: "composer-input"
+- extendedWaitUntil:
+    visible:
+      id: "composer-model-chip"
+    timeout: 5000
 # A multi-line draft with the keyboard up: the pill stays beside «+», the input
 # keeps its room.
 - tapOn:

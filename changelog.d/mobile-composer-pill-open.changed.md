@@ -1,0 +1,1 @@
+- **The model pill appears only when the composer is open.** At rest the phone composer is one row — «+», the full «Message tentacle» hint and the mic; tapping the field opens it and shows the model pill beside «+» on the second row, and a long model name or «Send now» no longer squeezes the text field.
