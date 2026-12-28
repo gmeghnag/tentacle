@@ -3568,3 +3568,48 @@ Owner rule 13/12: a core-loop change needs a general harness bench vs main befor
 Timeouts / contended / infra: 0 of 44 in both. Flips (n=2): go-ledgerd, git-multibranch, ts-billing A 1/2, B 2/2; cancel-async-tasks and polyglot-c-py 0/2 in both. Reference range of identical configurations: 34–41 (13–14/12), 38/39 (S2a), 39/38 (S2b).
 
 **Verdict: NEUTRAL** (both arms inside the observed noise band) → merge.
+
+## Plan review — S3c
+
+*— claude-opus-5-5, 2026-12-28 (fresh context; SAME model as the planner, so shared blind spots are possible; the plan only, no code exists)*
+
+**VERDICT: REQUEST-CHANGES**. The load-bearing assumption holds: the loop already has every hook compaction needs. The move itself is sound. But the devkit's preflight is not «tentacle's rule», as the plan says it is. Two premises are wrong. And the «byte-identical» gate has no test that pins the summariser's requests.
+
+**Premise table** (checked at `056b64801`)
+
+| Claim | Result |
+|---|---|
+| `LoopHooks` `planRequest`/`sizeRequest` `loop.ts:168-174`, used at `:346-366` and `:649`; `isContextRefused` `:184`/`:429`; `isLengthContextFull` `:186`/`:467`; `onContextFull` `:189`; `onRetry` `:194`; `noRecovery` `:245-251`; `budgetFrom` `:359` | TRUE |
+| A retry rebuilds the round from the SAME `messages` array that `run.ts:64` and `kernelToolRound` hold (`loop.ts:260,288-289`), so an in-place rewrite is seen | TRUE |
+| `runAgent` passes only `runTools`; `fromOption` slice `run.ts:68,120` | TRUE (`:84`, `:120`; the plan says `:77-85`, `:121-126`, a few lines off) |
+| `context-budget.ts` imports only kernel types; `effectiveWindow` = min `:111-116`; `index.ts:48-50` | TRUE |
+| `token-counter.ts` reads only `KernelMessage` fields; `IMAGE_TOKEN_ESTIMATE` `attachments.ts:116`; `TokenCounter`/`countTokensBounded` `context.ts:56/:20` | TRUE |
+| Summariser sites in `agent/src/compact.ts` (`:31-50`, `:73`, `:106`, `:216`, `:273`, `:337`, `:607`, `:664-721`, `:726`) | TRUE |
+| `RetryingModelProvider` forwards `serverContextWindow` (`retry.ts:151`); so does `withSampling` (`sampling.ts:79-81`); `AnthropicProvider` has no probe | TRUE |
+| Tentacle's plan/size/refused/length/onRetry at `agent.ts:2253-2290`, `:2349-2367`, `:2369-2380`; `budgetWindow` `:2625` | TRUE |
+| Design 3: «`collectSummary` also returns the usage» | **FALSE**: it already returns `usage` (`compact.ts:106-129`). The usage is dropped by `runSummaryChunk` (`:337-389`) and by the unbounded path (`:233`) (finding 3) |
+| Design 4 / Preconditions: the devkit's `planRequest` = «tentacle's rule» | **FALSE**: tentacle estimates with `estimateUsed` (`agent.ts:2550`, `agent/src/context-awareness.ts:148`). That is the measured prompt of the last round (the anchor, `agent.ts:2469-2477`) plus a heuristic only for the messages after it, plus the tool definitions. The plan uses a bare `HeuristicTokenCounter` (finding 1) |
+| «the goldens» prove the summariser unchanged | **No such golden**: `agent/test/loop-golden.test.ts` does not cover compaction requests (finding 4) |
+
+**Findings**
+
+1. **(blocking) Preflight without an anchor.** The owner's case is a window declared LOWER than the real one. There the server never refuses and never stops at `length`, so the preflight estimate is the ONLY trigger. A plain 4 chars/token heuristic under-counts code (about 3 chars/token) by about 25 %. It does not count the tool schemas either. So the run silently goes past the declared window. That turns «compact before the real max» into «compact somewhere after it», and nothing fails loudly. Fix: anchor on measured usage through the loop's `onUsage(usage, round, sent)` (`loop.ts:180`), as `anchorContext` does. Count the tools (`JSON.stringify(tools)`, as `estimateUsed` does). Then either move `estimateUsed` (it needs `renderForModel`, which is agent code: decide what moves) or write a kernel twin of it. Add a test: a declared window, a heuristic that under-counts, and a measured `usage` from the previous round → a compaction before the next send. It must be red with the bare heuristic.
+2. **(blocking) What moves next to the summariser is not specified.** (a) `CompactError` must move and `agent` must RE-EXPORT the kernel class. A second class would break `toBeInstanceOf(CompactError)` (`agent/test/compact.test.ts:96,117,141,153,194`) and every `instanceof` catch. (b) `summarizeText` (used by `cli/src/wiring.ts:1107`) shares `collectSummary`, `cutReason` and `cutCause`. Say whether it moves, or which helpers `internal` exports. (c) The error texts say «retry /compact» (`compact.ts:58,142-144`). That is TUI wording, and the devkit would carry it as `cause`. Make the messages a parameter next to `prompts`, or state that the devkit wraps them.
+3. **Usage accounting.** Design 3 sits on the wrong function (premise above). The sum must include the attempt that did not fit: `splitChunk` counts it as a call (`:409`), and a `context_full` classified from usage (`:376-384`) has already spent tokens. Test 11 should cover a split run, not only a single call.
+4. **(blocking) The byte-identical gate is vacuous as written.** Before the move, add on `main` a golden of EVERY summariser request in a bounded multi-chunk run that also splits once: `messages`, `maxTokens`, and the order of the calls. Show it red when one prompt character is mutated. Also note that `planSummaryBudget`'s overhead counts the prompts (`:279-285`): the `prompts` parameter must feed it too, or the devkit plans its chunks against the wrong overhead. The harness bench cannot prove byte-identity. The plan should also NAME the bench task that crosses a compaction, or the bench gate checks nothing.
+5. **The probe opt-in test.** «A default `AnthropicProvider` has no `serverContextWindow`» holds only if the method is set per instance, not on the prototype. Even then, `RetryingModelProvider` always defines it (`retry.ts:151`). So assert at the provider level, AND assert that tentacle's `budgetWindow` input stays `undefined` through the retry wrapper. The fallback table is keyed by exact ids, so it misses aliases and Bedrock/Vertex-style `baseURL`s. Say so (→ `undefined` → design 9).
+6. **Design 9 is asynchronous.** The probe is async, so «compact: "auto" with no window» rejects `run.result` at the first round. It is not the synchronous misuse throw (`run.ts:44`). Write it that way, and test the rejection plus «zero requests sent» (the probe's GETs aside). With `contextWindow` set, the OpenAI probe adds GETs (`/props`, `/models`, `/api/ps`). The S3 byte-identical test covers only «neither option», and it should count fetches as well as compare bodies.
+7. **Nits.** (a) A summary detected by its content prefix misreads a caller's user message that starts with the same head. Document it, or use a less natural head. (b) The rebuild can put two `user` messages in a row (summary + a tail that starts on `user`). That is the same shape tentacle produces, but check it against both mappers in tests 1 and 3. (c) A summary that fits the summariser yet leaves the retry still `full` should be its own case in test 4. It converges through the second fill → `ContextWindowFullError`, after paying for the summary.
+
+**Attacks tried**
+- In-place rewrite vs the loop's array and the executor's reference: holds.
+- Tool-call pairs split by the tail: `recentTailStart` keeps a start valid only while `unmatched` is empty (`:635-655`): holds.
+- Cancel during the summary: the commit comes after every await: holds as designed.
+- Tentacle's Anthropic path: preserved only via the flag. Finding 5 tightens the test.
+- Declared-lower window: **broken** (finding 1).
+- Usage sum: premise wrong (finding 3).
+- «Goldens»: none exists (finding 4).
+
+**What holds:** sub-slicing S3c-1 → S3c-2 with no `loop.ts` change; the shim pattern; the one-ladder rule; keeping `system` at index 0 by identity; the live thinking-block check as the first step; and the honest owner questions.
+
+**How the planner behaved:** precise citations, with only small line drift. It did overclaim twice: «tentacle's rule» for the estimate, and «the goldens» for byte-identity. Those two claims carry the plan's correctness, which is why the verdict is REQUEST-CHANGES.
