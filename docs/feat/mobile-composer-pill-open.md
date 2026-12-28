@@ -149,7 +149,7 @@ Red first (§9): written against the missing functions/fields, shown failing on 
 - This doc's QA step 1 had the host address; the personal-details test caught it → generalised.
 - The Pressability order assumption (plan «unproven premise») turned out irrelevant in practice: on the M1 the tap on the pill with the keyboard up opened the sheet (flow 55b PASS ×5, no lost tap). Whether a blur arrives during the press was not observed.
 
-**Gate:** see the end of this section.
+**Gate:** `bun run check` green (typecheck, lint clean, 30964 pass, 0 fail, 29 opt-in skips).
 
 **Simulator QA (M1 only; Release build of the branch in a separate worktree, removed afterwards).** Maestro: `55b-model-chip` and `13-send-now` (with temporary screenshot steps added on the M1 only, not committed: `qa-first-frame`, `qa-sendnow-rest/open/draft`), PASS in every pass. Passes: (1) iPhone 17 Pro **402 pt**, light, model `mock-model`; (2) 402 pt, **dark**, long model `qwen3.8-27b-nvfp4-vision:high`; (3) iPhone 17e **390 pt** (screenshot 1170 px ÷ 3), light, long name; (4) 390 pt, Dynamic Type `extra-extra-extra-large`, long name. Screenshots copied to `.tentacle/tmp/mobile-composer-pill-open/qa/{light-402,dark-long-402,light-long-390,xxxl-390}/` (each: `qa-first-frame`, `model-chip-rest`, `model-chip-open`, `model-chip-draft`, `qa-sendnow-rest`, `qa-sendnow-open`, `qa-sendnow-draft`).
 
