@@ -3869,3 +3869,19 @@ Timeouts / contended / infra: 0 of 44 in both. Flips (n=2): go-ledgerd, git-mult
 **Unverified:** live Anthropic thinking blocks in the kept tail; the harness bench.
 
 **Executor:** honest and precise. The drift is declared (test 3 was vacuous and was fixed, 4b was redesigned), the red-first evidence is recorded, and nothing is over-claimed.
+
+## Execution — S3c merge gate (harness bench)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-28*
+
+Run 28/12 on the home server's Qwen4, same mechanism and sampling as the S3 gate; A = main-4db697e0 (merge-base), B = devkit-s3c-a2e182d6; images sha-checked 22/22 per arm before and after; 0 timeouts / contended / infra.
+
+1. **Full suite, default window** (22 tasks × 2 per arm, interleaved): A 41/44, B 39/44 (reference band 34–41) → NEUTRAL. No task crossed an automatic compaction (largest prompt 108k vs a 115k window): this run proves only «no regression when compaction does not fire».
+2. **Compaction run, `contextBudget.window` forced to 32k** (the five tasks with the largest prompts — llm-inference-batching-scheduler, custom-memory-heap-crash, cobol-modernization, go-ledgerd, db-wal-recovery — × 2 per arm): pass 7/10 both. B: 4 `auto_compact` events, all succeeded. A: 0 events — 3 attempts, each ended `length` at the summariser's 4096-token cap (twice the model spent the whole cap reasoning, content empty), then «context window is full».
+3. **Decision check:** the summariser requests of A and B are byte-identical apart from the summarised conversation (same system prompt, instruction, serialisation, `max_tokens` 4096, sampling; no stop / thinking fields) on all 7 attempts. Rerun of the 3 tasks where A failed (2 more reps per arm, 32k): 11/11 pass (one A rep lost to a driver interruption, not counted); one compaction per arm, both succeeded.
+
+Combined: A 1 event (+3 cut-off attempts), B 6 events. The cut-offs are the model's output length, not S3c (identical requests; A succeeds on rerun).
+
+**Verdict: NEUTRAL; the gate condition (each arm crosses a compaction) holds on the combined runs** → merge.
+
+**Found, not S3c (pre-existing on main):** with a 32k window, Qwen4 often spends the summariser's whole 4096-token cap reasoning, so automatic compaction fails and the run ends «context window is full». A separate `fix/` task (retry, a higher cap or reasoning off for the summariser).
