@@ -3216,3 +3216,18 @@ The code was right in every finding: all four are test or doc gaps. So "red firs
 *(cosmetic, not blocking)* The non-finite cases sit under `describe("Anthropic")` but use an OpenAI-compatible model.
 
 **Executor behaviour:** each finding is closed narrowly, with a test that fails under the matching mutant; no scope creep.
+
+## Execution — S3 merge gate (harness bench)
+
+*— claude-opus-5-5 (orchestrator), 2026-12-28*
+
+Owner rule 13/12: a core-loop change needs a general harness bench vs main before merge. Run 28/12 14:15–15:58 on the home server's Qwen4 (same sampling and INLINECAP 16000 as before), public suite, 22 tasks × 2 per arm, passes interleaved A,B,A,B; images verified 22/22 per arm before and after. The home server had just moved to Podman 6 (the bench's proxy reaches the engine through the native host mapping again, equal for both arms).
+
+| /44 | Pass | Median turns | Median out tokens | Median wall | Summed wall |
+|---|---|---|---|---|---|
+| A main-1916a3e0 (merge-base) | 37 | 13 | 7.7k | 13.5 s | 1136 s |
+| B devkit-s3-ab3f3d96 | 40 | 13.5 | 7.2k | 13 s | 2139 s (inflated by two long PASS runs of go-ledgerd, 376 s and 268 s) |
+
+Timeouts / contended / infra: 0 of 44 in both. Flips (n=2): go-ledgerd, git-multibranch, ts-billing A 1/2, B 2/2; cancel-async-tasks and polyglot-c-py 0/2 in both. Reference range of identical configurations: 34–41 (13–14/12), 38/39 (S2a), 39/38 (S2b).
+
+**Verdict: NEUTRAL** (both arms inside the observed noise band) → merge.
