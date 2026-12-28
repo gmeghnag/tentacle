@@ -99,7 +99,73 @@ export async function runJourney(devkit, devkitZod, z, fx) {
     }
     const cancelled = await cancelRun.result;
 
+    // compaction (S3c): the server refuses round 1 as too large → one summary → round 2
+    const cx = spec.compaction;
+    /** @type {string[]} */
+    const cxBodies = [];
+    let cxRounds = 0;
+    /** @type {typeof fetch} */
+    const cxFetch = async (url, init) => {
+      if ((init?.method ?? "GET") === "GET") {
+        return new Response("not found", { status: 404 });
+      }
+      const body = String(init?.body ?? "");
+      if (!String(url).match(/\/(chat\/completions|messages)$/)) {
+        return new Response("not found", { status: 404 });
+      }
+      cxBodies.push(body);
+      const sseOf = (/** @type {string} */ text) =>
+        new Response(text, { headers: { "content-type": "text/event-stream" } });
+      if (body.includes(fx.compaction.summaryMarker)) {
+        return sseOf(cx.summary);
+      }
+      cxRounds++;
+      return cxRounds === 1
+        ? new Response(cx.refusal.body, {
+            status: cx.refusal.status,
+            headers: { "content-type": "application/json" },
+          })
+        : sseOf(cx.answer);
+    };
+    const cxModel =
+      api === "anthropic"
+        ? createAnthropic({
+            baseURL: "http://m/v1",
+            model: "m",
+            apiKey: "k",
+            fetch: cxFetch,
+            retry: false,
+            contextWindow: fx.compaction.contextWindow,
+          })
+        : createOpenAICompatible({
+            baseURL: "http://m/v1",
+            model: "m",
+            fetch: cxFetch,
+            retry: false,
+            contextWindow: fx.compaction.contextWindow,
+          });
+    const cxRun = runAgent({
+      model: cxModel,
+      compact: "auto",
+      messages: [{ role: "user", content: fx.prompt }],
+    });
+    /** @type {any[]} */
+    const cxEvents = [];
+    for await (const event of cxRun) {
+      cxEvents.push(event);
+    }
+    const cxResult = await cxRun.result;
+
     apis[api] = {
+      compaction: {
+        events: cxEvents.filter((e) => e.type !== "usage").map((e) => e.type),
+        stop: cxResult.stop,
+        usage: cxResult.usage,
+        summaryFirst: String(cxResult.messages[0]?.content ?? "").startsWith(
+          fx.compaction.summaryHead,
+        ),
+        retryCarriesSummary: (cxBodies.at(-1) ?? "").includes(fx.compaction.summaryHead),
+      },
       imageInFirstRequest: (srv.bodies[0] ?? "").includes(imageB64),
       toolInputs: calls,
       toolResultInSecondRequest: (srv.bodies[1] ?? "").includes(fx.toolResult),
@@ -162,6 +228,12 @@ export function check(outcome, fx) {
     eq(`${api} cancel stop`, o.cancel.stop, "cancelled");
     eq(`${api} cancel last event`, o.cancel.last, { type: "turn_end", stop: "cancelled" });
     eq(`${api} cancel: no half assistant message`, o.cancel.assistants, 0);
+    const cx = fx.compaction.expect;
+    eq(`${api} compaction events`, o.compaction.events, cx.events);
+    eq(`${api} compaction stop`, o.compaction.stop, cx.stop);
+    eq(`${api} compaction usage (summary + answer)`, o.compaction.usage, cx.usage);
+    eq(`${api} compaction: summary first in result.messages`, o.compaction.summaryFirst, true);
+    eq(`${api} compaction: the retry carries the summary`, o.compaction.retryCarriesSummary, true);
   }
   eq("zod 4 parameters", outcome.zod.parameters, {
     $schema: "https://json-schema.org/draft/2020-12/schema",

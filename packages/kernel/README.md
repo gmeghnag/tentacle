@@ -217,6 +217,48 @@ sent at all (the server's own default applies). There is no `seed`.
   `runAgent` call — never silently ignored. A value that is not a finite
   number is one too.
 
+## Long conversations
+
+```ts
+const model = createOpenAICompatible({ baseURL, model: "local", contextWindow: 32_768 });
+const run = runAgent({ model, messages, tools, compact: "auto" });
+```
+
+`compact: "auto"` keeps a run going when the conversation outgrows the
+model's context window: the head of the history is summarised by the model
+(a separate, tool-free request) and replaced by that summary, the most recent
+messages kept verbatim, and the round is sent again.
+
+- **The window** is `contextWindow` on the model, or what the server reports:
+  llama.cpp, vLLM and Ollama report theirs, and for Anthropic the Models API's
+  `max_input_tokens` is read (else a built-in table of Claude models; a gateway
+  or alias id is not in it). With both, the smaller wins: declare a LOWER
+  window to compact earlier than the real limit. `compact: "auto"` with no
+  window known rejects `run.result` with a `DevkitUsageError` before any
+  model request.
+- **When:** before a request that would not fit (estimated from the last
+  measured prompt plus the messages since, and counted exactly when the
+  server can), when the server refuses the prompt as too long, or when a reply
+  is cut at a full window.
+- **Once per run.** A second fill in the same run, or a summary that fails
+  (empty, cut, too large), throws `ContextWindowFullError`; the history is not
+  changed by a failed attempt. A cancel during the summary ends the run as
+  `cancelled` with the history untouched.
+- **What you see:** a `{ type: "compaction", before, after, usage }` event.
+  The summary's tokens are added to `result.usage` and are on that event,
+  never in a `usage` event (those stay the conversation's own).
+- **What you keep:** `result.messages` is the compacted conversation: your
+  `role: "system"` messages, one `user` message starting with
+  `[devkit: summary of the earlier conversation]`, then the recent messages.
+  Images and reasoning in the summarised part are gone (an image is named in
+  the summary). A message of yours that starts with that marker is read as a
+  summary.
+- **Without `compact`**, a declared `contextWindow` still sizes each request
+  (`max_tokens` clamped to the room left when the model's output cap is
+  known), and a conversation that does not fit throws `ContextWindowFullError`
+  instead of sending. With neither option nothing changes: no probe, no
+  sizing.
+
 ## Errors
 
 `ModelRequestError` (a non-2xx answer: `status`, `body`), `ModelServerError`
@@ -224,7 +266,10 @@ sent at all (the server's own default applies). There is no `seed`.
 dropped), `ModelStreamCutError` (the reply was cut: no stop reason, or a tool
 call cut at the output limit), `ToolCallLeakError` (the model wrote a tool
 call as text, twice), `ImageVerifyUnavailableError` (images need Web Crypto:
-serve a browser page from https or localhost), and `DevkitUsageError` (misuse:
+serve a browser page from https or localhost), `ContextWindowFullError` (the
+conversation does not fit the window and could not be compacted: `stage`,
+`used`, `window`, `usage`, and the summariser's error as `cause`), and
+`DevkitUsageError` (misuse:
 a `Model` or `Tool` not made by the factories, a second iteration, a malformed
 message or base64 image) — thrown before any request.
 

@@ -8,6 +8,7 @@ import type { ModelProvider } from "../model.ts";
 import { AnthropicProvider } from "../providers/anthropic.ts";
 import { OpenAIProvider } from "../providers/openai.ts";
 import { RetryingModelProvider } from "../providers/retry.ts";
+import { DevkitUsageError } from "./errors.ts";
 import { registerModel } from "./registry.ts";
 import { type ModelKind, samplingOf } from "./sampling.ts";
 import type { AnthropicSamplingOptions, Model, RetryOptions, SamplingOptions } from "./types.ts";
@@ -24,6 +25,13 @@ export interface OpenAICompatibleOptions extends SamplingOptions {
   readonly reasoningEffort?: "off" | "low" | "medium" | "high";
   /** Default on (3 attempts); `false` turns it off. */
   readonly retry?: RetryOptions | false;
+  /**
+   * The context window, in tokens (a positive integer). With a server that
+   * reports a smaller one, the smaller wins; a LOWER value than the real
+   * window makes `compact: "auto"` compact earlier. Unset: the server's
+   * (llama.cpp, vLLM, Ollama report one), if any.
+   */
+  readonly contextWindow?: number;
 }
 
 /** Sampling: only what the Messages API accepts (`temperature`, `topP`, `topK`). */
@@ -36,6 +44,13 @@ export interface AnthropicOptions extends AnthropicSamplingOptions {
   readonly maxTokens?: number;
   /** Default on (3 attempts); `false` turns it off. */
   readonly retry?: RetryOptions | false;
+  /**
+   * The context window, in tokens (a positive integer). The smaller of this
+   * and the Models API's `max_input_tokens` wins; a LOWER value makes
+   * `compact: "auto"` compact earlier. Unset: the Models API's, else a table
+   * of known Claude windows.
+   */
+  readonly contextWindow?: number;
 }
 
 /** An OpenAI-compatible `/chat/completions` endpoint (a cloud API, llama.cpp, vLLM, Ollama…). */
@@ -56,6 +71,7 @@ export function createOpenAICompatible(options: OpenAICompatibleOptions): Model 
     }),
     options.retry,
     "openai-compatible",
+    windowOf(options, "createOpenAICompatible"),
   );
 }
 
@@ -69,17 +85,33 @@ export function createAnthropic(options: AnthropicOptions): Model {
       ...(options.fetch !== undefined ? { fetch: options.fetch } : {}),
       ...(options.maxTokens !== undefined ? { maxTokens: options.maxTokens } : {}),
       ...samplingOf(options, "anthropic", "createAnthropic"),
+      // The Models API window probe: the devkit's only (tentacle's provider never probes).
+      probeWindow: true,
     }),
     options.retry,
     "anthropic",
+    windowOf(options, "createAnthropic"),
   );
+}
+
+/** A declared `contextWindow`, checked: a positive integer, else a `DevkitUsageError`. */
+function windowOf(options: { readonly contextWindow?: number }, where: string): number | undefined {
+  const window: unknown = options.contextWindow;
+  if (window === undefined) {
+    return undefined;
+  }
+  if (typeof window !== "number" || !Number.isInteger(window) || window <= 0) {
+    throw new DevkitUsageError(`${where}: contextWindow must be a positive integer`);
+  }
+  return window;
 }
 
 function register(
   provider: ModelProvider,
   retry: RetryOptions | false | undefined,
   kind: ModelKind,
+  window: number | undefined,
 ): Model {
   const wrapped = retry === false ? provider : new RetryingModelProvider(provider, retry ?? {});
-  return registerModel(wrapped, provider.id, kind);
+  return registerModel(wrapped, provider.id, kind, window);
 }

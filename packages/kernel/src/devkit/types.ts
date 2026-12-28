@@ -153,6 +153,18 @@ export type AgentEvent =
       readonly isError: boolean;
     }
   | { readonly type: "usage"; readonly usage: Usage }
+  | {
+      /**
+       * The history was compacted (`compact: "auto"`): its head replaced by a
+       * summary. `before` / `after`: the prompt size in tokens (measured or
+       * estimated); `usage`: what the summary requests cost — summed into
+       * `result.usage`, never a `usage` event (those are the conversation's).
+       */
+      readonly type: "compaction";
+      readonly before: number;
+      readonly after: number;
+      readonly usage: Usage;
+    }
   | { readonly type: "turn_end"; readonly stop: StopReason };
 
 /**
@@ -177,6 +189,13 @@ export interface RunOptions extends SamplingOptions {
   readonly signal?: AbortSignal;
   /** Absent: every call runs. */
   readonly approve?: Approve;
+  /**
+   * `"auto"`: when the conversation no longer fits the model's context window,
+   * summarise its head (once per run) and continue; `result.messages` is then
+   * the compacted conversation. Needs a window: the model's `contextWindow`,
+   * or one its server reports. Absent: no compaction.
+   */
+  readonly compact?: "auto";
 }
 
 export interface AgentResult {

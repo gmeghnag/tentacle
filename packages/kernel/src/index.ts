@@ -15,7 +15,7 @@ export {
   ModelStreamCutError,
   ToolCallLeakError,
 } from "./errors.ts";
-export { DevkitUsageError } from "./devkit/errors.ts";
+export { ContextWindowFullError, DevkitUsageError } from "./devkit/errors.ts";
 export {
   type AnthropicOptions,
   type OpenAICompatibleOptions,

@@ -10,12 +10,24 @@ import { DevkitUsageError } from "./errors.ts";
 import type { ModelKind } from "./sampling.ts";
 import type { Model, Tool } from "./types.ts";
 
-const providers = new WeakMap<Model, { provider: ModelProvider; kind: ModelKind }>();
+/** A model's provider, its API, and the context window its factory was given. */
+export interface ModelEntry {
+  readonly provider: ModelProvider;
+  readonly kind: ModelKind;
+  readonly window: number | undefined;
+}
+
+const providers = new WeakMap<Model, ModelEntry>();
 const kernelTools = new WeakMap<Tool, KernelTool>();
 
-export function registerModel(provider: ModelProvider, id: string, kind: ModelKind): Model {
+export function registerModel(
+  provider: ModelProvider,
+  id: string,
+  kind: ModelKind,
+  window?: number,
+): Model {
   const model: Model = Object.freeze({ id });
-  providers.set(model, { provider, kind });
+  providers.set(model, { provider, kind, window });
   return model;
 }
 
@@ -25,7 +37,7 @@ export function registerTool(tool: Tool, kernel: KernelTool): Tool {
 }
 
 /** The provider behind a factory-made `Model`, and which API it speaks. */
-export function modelOf(model: Model): { provider: ModelProvider; kind: ModelKind } {
+export function modelOf(model: Model): ModelEntry {
   const entry = typeof model === "object" && model !== null ? providers.get(model) : undefined;
   if (entry === undefined) {
     throw new DevkitUsageError(

@@ -140,5 +140,65 @@ for (const [api, make] of APIS) {
       expect(out.events.at(-1)).toEqual({ type: "turn_end", stop: "cancelled" });
       expect(out.result?.messages.filter((m) => m.role === "assistant")).toEqual([]);
     });
+
+    test("compaction (S3c): round 1 refused as too large → one summary → the round re-sent compacted", async () => {
+      const cx = scenario.apis[api].compaction;
+      const bodies: string[] = [];
+      let roundsSent = 0;
+      const f = (async (url: unknown, init?: RequestInit) => {
+        const body = String(init?.body ?? "");
+        if (
+          (init?.method ?? "GET") === "GET" ||
+          !/\/(chat\/completions|messages)$/.test(String(url))
+        ) {
+          return new Response("not found", { status: 404 });
+        }
+        bodies.push(body);
+        const sse = (text: string) =>
+          new Response(text, { headers: { "content-type": "text/event-stream" } });
+        if (body.includes(scenario.compaction.summaryMarker)) {
+          return sse(cx.summary);
+        }
+        roundsSent++;
+        return roundsSent === 1
+          ? new Response(cx.refusal.body, { status: cx.refusal.status })
+          : sse(cx.answer);
+      }) as unknown as typeof fetch;
+      const model =
+        api === "anthropic"
+          ? createAnthropic({
+              baseURL: "http://m/v1",
+              model: "m",
+              apiKey: "k",
+              fetch: f,
+              retry: false,
+              contextWindow: scenario.compaction.contextWindow,
+            })
+          : createOpenAICompatible({
+              baseURL: "http://m/v1",
+              model: "m",
+              fetch: f,
+              retry: false,
+              contextWindow: scenario.compaction.contextWindow,
+            });
+      const run = runAgent({
+        model,
+        compact: "auto",
+        messages: [{ role: "user", content: scenario.prompt }],
+      });
+      const events: AgentEvent[] = [];
+      for await (const event of run) {
+        events.push(event);
+      }
+      const result = await run.result;
+      expect(events.filter((e) => e.type !== "usage").map((e): string => e.type)).toEqual(
+        scenario.compaction.expect.events,
+      );
+      expect(result.stop).toBe("end_turn");
+      expect(result.usage).toEqual(scenario.compaction.expect.usage);
+      expect(String(result.messages[0]?.content)).toStartWith(scenario.compaction.summaryHead);
+      expect(bodies.at(-1) ?? "").toContain(scenario.compaction.summaryHead);
+      expect(roundsSent).toBe(2);
+    });
   });
 }
