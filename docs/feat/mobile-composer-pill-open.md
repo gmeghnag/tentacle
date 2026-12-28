@@ -1,6 +1,6 @@
 # feat/mobile-composer-pill-open — The model pill only when the composer is open
 
-> **Status:** execution (live use on the owner's phone pending)
+> **Status:** done (owner tried it on his iPhone, 2026-12-28)
 > **Branch:** `feat/mobile-composer-pill-open`
 > **Size:** S · **Blast:** contained (mobile UI only; no protocol, daemon, persistence or §7 invariant) · **Suited:** Sonnet executes, standard in-context Review
 > **Changelog:** `changelog.d/mobile-composer-pill-open.changed.md`
@@ -162,7 +162,7 @@ Red first (§9): written against the missing functions/fields, shown failing on 
 - Dynamic Type at the accessibility sizes: the harness fails in the pairing screen at `accessibility-extra-extra-extra-large` before the composer (not this change); `extra-extra-extra-large` (the highest non-AX) passes.
 - Dictation caption row and 430 pt width: unit literals only.
 - A blur during the pill press was not observed (the reducer is insurance, covered by unit tests).
-- Live use on the owner's phone: pending (the task stays in `execution` until then).
+- Live use on the owner's phone: done 2026-12-28. Side app «tentacle dev» build 2 (from `34f9e6b39`) on the owner's iPhone 12 Pro; the owner tried it and said «provato, mi piace» (details of what he tried not reported). *— claude-opus-5-5 (orchestrator)*
 
 **Review nits pinned:** `composer-field-layout.test.ts` now greps the pill's `onPressIn`/`onPressOut` wiring and the `modelChipMaxWidth({ windowWidth, fontScale, sendNow, caption, micShown, slotShown })` call in `Composer.tsx`; each shown red by removing the wiring (1 fail), green after reverting (31 pass).
 
