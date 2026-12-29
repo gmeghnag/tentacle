@@ -1,6 +1,12 @@
 LICENSE
 NOTICE
 README.md
+dist/compact.d.ts
+dist/compact.js
+dist/context-budget.d.ts
+dist/context-budget.js
+dist/devkit/context.d.ts
+dist/devkit/context.js
 dist/devkit/errors.d.ts
 dist/devkit/errors.js
 dist/devkit/images.d.ts
@@ -63,6 +69,8 @@ dist/round-plan.d.ts
 dist/round-plan.js
 dist/stream-cut.d.ts
 dist/stream-cut.js
+dist/token-counter.d.ts
+dist/token-counter.js
 dist/tool-call-leak.d.ts
 dist/tool-call-leak.js
 dist/tool.d.ts
